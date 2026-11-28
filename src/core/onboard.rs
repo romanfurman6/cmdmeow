@@ -602,7 +602,19 @@ pub enum Finish {
     Restart,
 }
 
+/// Stop a shortcut recording started on a goal screen, so leaving the screen
+/// (or setup) with a keycap still waiting for keys never leaves the tool's
+/// global shortcuts unbound.
+pub fn stop_key_rec(app: &mut App) {
+    if let Some((i, id)) = app.setup.as_mut().and_then(|s| s.key_rec.take()) {
+        if let Some(t) = app.tools.get_mut(i) {
+            t.record_setup_key(id, false);
+        }
+    }
+}
+
 fn go(app: &mut App, step: usize) {
+    stop_key_rec(app);
     let last = kinds(app).len() - 1;
     if let Some(s) = app.setup.as_mut() {
         s.from = s.step;

@@ -1572,6 +1572,7 @@ impl App {
                     eprintln!("[window] app window closed (close requested; focused {app_focused}, setup {})", self.setup.is_some());
                 }
                 // closing during setup only hides it: the menu bar brings it back
+                super::onboard::stop_key_rec(self);
                 self.app_open = false;
                 if self.open_cover.take().is_some() {
                     crate::kit::spin::uncover(id);
@@ -1615,6 +1616,7 @@ impl App {
         if finish != Finish::No {
             crate::kit::login::default_on();
             super::onboard::mark_done();
+            super::onboard::stop_key_rec(self);
             self.setup = None;
             self.app_open = false;
             crate::kit::native::set_dock_icon(false);
@@ -1647,6 +1649,7 @@ impl App {
 
     /// Open first-run setup again (Settings › General).
     pub fn open_setup(&mut self) {
+        super::onboard::stop_key_rec(self);
         self.setup = Some(super::onboard::Setup::new(0));
         self.app_open = true;
         self.app_focus = true;
