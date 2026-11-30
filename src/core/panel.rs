@@ -357,7 +357,7 @@ fn quit_log(what: &str) {
 }
 
 /// The full app on the last tool page; with no page tools on, on Settings.
-fn open_app(app: &mut App, ctx: &egui::Context) {
+pub fn open_app(app: &mut App, ctx: &egui::Context) {
     let pages = app.page_tools();
     if pages.is_empty() {
         app.open_settings(ctx, false);

@@ -56,6 +56,40 @@ struct State {
     /// Closed by Esc with the pointer still on the notch: hover waits
     /// until it leaves, or it would open right back.
     hold: bool,
+    /// The window is big and its mask grown (Core Animation did it).
+    shown: bool,
+    /// The mask shrinks back into the notch since; the window stays big
+    /// until it's done.
+    closing: Option<Instant>,
+    /// The window size the mask was made for.
+    win: Vec2,
+}
+
+/// How long the island takes to fold back into the notch.
+const CLOSE_ANIM: Duration = Duration::from_millis(220);
+
+/// The island's outline in window points (top-left origin): the body
+/// `w` wide centred in a `win_w` window, `h` tall, bottom corners `r`,
+/// and the two concave ears `e` wide where it meets the menu bar.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shape {
+    pub left: f32,
+    pub right: f32,
+    pub h: f32,
+    pub r: f32,
+    pub e: f32,
+}
+
+impl Shape {
+    /// The open island filling the window.
+    pub fn open(win: Vec2) -> Shape {
+        Shape { left: EAR, right: win.x - EAR, h: win.y, r: R_OPEN, e: EAR }
+    }
+    /// The notch itself (or the strip), centred in the window.
+    pub fn closed(win: Vec2, notch: Vec2, real: bool) -> Shape {
+        let x = win.x / 2.0;
+        Shape { left: x - notch.x / 2.0, right: x + notch.x / 2.0, h: notch.y, r: if real { 10.0 } else { notch.y / 2.0 }, e: 0.0 }
+    }
 }
 
 thread_local! {
@@ -165,9 +199,16 @@ pub fn ui(app: &mut App, ctx: &egui::Context, cx: &mut Cx) {
     if changed {
         ctx.request_repaint();
     }
-    // stays big while it shrinks back into the notch
-    let opened = ctx.animate_bool_with_time(egui::Id::new("notch-open"), open, 0.28);
-    let rect = window_rect(&g, open || opened > 0.01, body_w, content_h);
+    // stays big while Core Animation folds it back into the notch
+    let closing = STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        if s.closing.is_some_and(|t| now - t >= CLOSE_ANIM) {
+            s.closing = None;
+        }
+        s.closing.is_some()
+    });
+    let big = open || closing;
+    let rect = window_rect(&g, big, body_w, content_h);
     let builder = ViewportBuilder::default()
         .with_title(TITLE)
         .with_decorations(false)
@@ -192,28 +233,49 @@ pub fn ui(app: &mut App, ctx: &egui::Context, cx: &mut Cx) {
                 STATE.with(|s| s.borrow_mut().ready = true);
             }
         }
+        // open and close are Core Animation on a mask over the window
+        // (the window isn't resized every frame, egui draws the island once
+        // at its full size)
+        let (shown, was_closing) = STATE.with(|s| (s.borrow().shown, s.borrow().closing.is_some()));
+        let win = rect.size();
+        let small = Shape::closed(win, notch.size(), real);
+        if open && !shown {
+            mac::grow(id, rect, small, Shape::open(win));
+            STATE.with(|s| {
+                let mut s = s.borrow_mut();
+                s.shown = true;
+                s.closing = None;
+                s.win = win;
+            });
+            ui.ctx().request_repaint();
+        } else if open && STATE.with(|s| s.borrow().win) != win {
+            // more or fewer widgets: the window changed, so does the mask
+            mac::refit(id, Shape::open(win));
+            STATE.with(|s| s.borrow_mut().win = win);
+        } else if !open && shown {
+            mac::shrink(id, Shape::open(win), small, CLOSE_ANIM);
+            STATE.with(|s| {
+                let mut s = s.borrow_mut();
+                s.shown = false;
+                s.closing = Some(Instant::now());
+            });
+            // one more pass when it's folded, to make the window small again
+            ui.ctx().request_repaint_after(CLOSE_ANIM + Duration::from_millis(15));
+        } else if !open && !was_closing {
+            mac::unmask(id);
+        }
         let full = ui.max_rect();
         let p = ui.painter().clone();
-        if !open && opened < 0.01 {
+        if !big {
             // closed: the notch itself; without one, a faint strip
             if !real {
                 p.rect_filled(full, full.height() / 2.0, Color32::from_black_alpha(120));
             }
             return;
         }
-        // the island grows from the notch: the black shape eases out from
-        // the notch's size to the whole window
-        let nw = notch.width();
-        let t = ease(opened);
-        let w = egui::lerp(nw..=(full.width() - 2.0 * EAR).max(nw), t);
-        let h = egui::lerp(notch.height()..=full.height(), t);
-        let body = Rect::from_min_size(Pos2::new(full.center().x - w / 2.0, full.top()), Vec2::new(w, h));
-        let r = egui::lerp(10.0..=R_OPEN, t);
-        p.rect_filled(body, egui::CornerRadius { nw: 0, ne: 0, sw: r as u8, se: r as u8 }, Color32::BLACK);
-        ears(&p, body, EAR * t);
-        if t < 0.6 {
-            return;
-        }
+        let body = Rect::from_min_max(Pos2::new(full.left() + EAR, full.top()), Pos2::new(full.right() - EAR, full.bottom()));
+        p.rect_filled(body, egui::CornerRadius { nw: 0, ne: 0, sw: R_OPEN as u8, se: R_OPEN as u8 }, Color32::BLACK);
+        ears(&p, body, EAR);
         // the widgets: the panel's, drawn on the dark palette (the island is
         // black in every theme; Miami keeps its own)
         let was = glass::theme();
@@ -226,7 +288,6 @@ pub fn ui(app: &mut App, ctx: &egui::Context, cx: &mut Cx) {
         let gw = panel::inner_width();
         let grid = Rect::from_min_max(Pos2::new(body.center().x - gw / 2.0, body.top() + top + panel::GAP), Pos2::new(body.center().x + gw / 2.0, body.bottom() - panel::PAD));
         ui.set_clip_rect(body.intersect(full));
-        ui.set_opacity(((t - 0.6) / 0.4).clamp(0.0, 1.0));
         let (placed, need) = panel::place(app, gw);
         let mut draw = |ui: &mut egui::Ui, origin: Pos2| {
             for w in &placed {
@@ -281,12 +342,6 @@ pub fn ui(app: &mut App, ctx: &egui::Context, cx: &mut Cx) {
     }
 }
 
-fn ease(t: f32) -> f32 {
-    // ease out, a touch of overshoot like a spring
-    let t = t.clamp(0.0, 1.0);
-    let c = 1.2;
-    1.0 + (c + 1.0) * (t - 1.0).powi(3) + c * (t - 1.0).powi(2)
-}
 
 /// The two concave corners where the island meets the menu bar, `e` wide.
 fn ears(p: &egui::Painter, body: Rect, e: f32) {
@@ -411,6 +466,158 @@ mod mac {
         std::mem::forget(local);
     }
 
+    #[allow(non_snake_case)]
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGPathCreateMutable() -> *mut std::ffi::c_void;
+        fn CGPathMoveToPoint(p: *mut std::ffi::c_void, m: *const std::ffi::c_void, x: f64, y: f64);
+        fn CGPathAddLineToPoint(p: *mut std::ffi::c_void, m: *const std::ffi::c_void, x: f64, y: f64);
+        fn CGPathAddQuadCurveToPoint(p: *mut std::ffi::c_void, m: *const std::ffi::c_void, cx: f64, cy: f64, x: f64, y: f64);
+        fn CGPathCloseSubpath(p: *mut std::ffi::c_void);
+        fn CGPathRelease(p: *mut std::ffi::c_void);
+    }
+
+    /// A CGPath of `s` (always the same elements, so one animates into the
+    /// other); `up`: the layer's y grows upwards in an `h` tall window.
+    unsafe fn path(s: super::Shape, h: f32, up: bool) -> *mut std::ffi::c_void {
+        let y = |v: f32| if up { (h - v) as f64 } else { v as f64 };
+        let x = |v: f32| v as f64;
+        let n = std::ptr::null();
+        let p = CGPathCreateMutable();
+        let (l, r, b, rr, e) = (s.left, s.right, s.h, s.r.min((s.right - s.left) / 2.0).min(s.h), s.e);
+        CGPathMoveToPoint(p, n, x(l - e), y(0.0));
+        CGPathAddQuadCurveToPoint(p, n, x(l), y(0.0), x(l), y(e));
+        CGPathAddLineToPoint(p, n, x(l), y(b - rr));
+        CGPathAddQuadCurveToPoint(p, n, x(l), y(b), x(l + rr), y(b));
+        CGPathAddLineToPoint(p, n, x(r - rr), y(b));
+        CGPathAddQuadCurveToPoint(p, n, x(r), y(b), x(r), y(b - rr));
+        CGPathAddLineToPoint(p, n, x(r), y(e));
+        CGPathAddQuadCurveToPoint(p, n, x(r), y(0.0), x(r + e), y(0.0));
+        CGPathCloseSubpath(p);
+        p
+    }
+
+    /// The viewport's root layer and window.
+    fn layer(id: egui::ViewportId) -> Option<(Retained<AnyObject>, Retained<NSWindow>)> {
+        let view = eframe::viewport_ns_view(id)?;
+        let view = unsafe { (view as *const AnyObject).as_ref() }?;
+        unsafe {
+            let _: () = msg_send![view, setWantsLayer: true];
+            let root: Option<Retained<AnyObject>> = msg_send![view, layer];
+            let window: Option<Retained<NSWindow>> = msg_send![view, window];
+            Some((root?, window?))
+        }
+    }
+
+    fn reduce_motion() -> bool {
+        unsafe {
+            let ws: Retained<AnyObject> = msg_send![class!(NSWorkspace), sharedWorkspace];
+            msg_send![&*ws, accessibilityDisplayShouldReduceMotion]
+        }
+    }
+
+    /// Put the mask `to` on the window and animate it there from `from`
+    /// (a spring, or `dur` eased in when `spring` is false).
+    /// `dur` 0 and no spring: just set it.
+    fn morph(root: &AnyObject, win: Vec2, from: super::Shape, to: super::Shape, spring: bool, dur: f64) {
+        use objc2_foundation::NSString;
+        unsafe {
+            let up: bool = {
+                let flipped: bool = msg_send![root, contentsAreFlipped];
+                !flipped
+            };
+            let a = path(from, win.y, up);
+            let b = path(to, win.y, up);
+            let _: () = msg_send![class!(CATransaction), begin];
+            let _: () = msg_send![class!(CATransaction), setDisableActions: true];
+            let mask: Option<Retained<AnyObject>> = msg_send![root, mask];
+            let mask = match mask {
+                Some(m) => m,
+                None => {
+                    let m: Retained<AnyObject> = msg_send![class!(CAShapeLayer), layer];
+                    let _: () = msg_send![root, setMask: &*m];
+                    m
+                }
+            };
+            let frame = NSRect::new(objc2_foundation::NSPoint::new(0.0, 0.0), objc2_foundation::NSSize::new(win.x as f64, win.y as f64));
+            let _: () = msg_send![&*mask, setFrame: frame];
+            let _: () = msg_send![&*mask, setPath: PathRef(b)];
+            let _: () = msg_send![class!(CATransaction), commit];
+            if (spring || dur > 0.0) && !reduce_motion() {
+                let key = NSString::from_str("path");
+                let anim: Retained<AnyObject> = if spring {
+                    let s: Retained<AnyObject> = msg_send![class!(CASpringAnimation), animationWithKeyPath: &*key];
+                    let _: () = msg_send![&*s, setMass: 1.0f64];
+                    let _: () = msg_send![&*s, setStiffness: 280.0f64];
+                    let _: () = msg_send![&*s, setDamping: 24.0f64];
+                    let settle: f64 = msg_send![&*s, settlingDuration];
+                    let _: () = msg_send![&*s, setDuration: settle];
+                    s
+                } else {
+                    let s: Retained<AnyObject> = msg_send![class!(CABasicAnimation), animationWithKeyPath: &*key];
+                    let _: () = msg_send![&*s, setDuration: dur];
+                    let ease: Retained<AnyObject> = msg_send![class!(CAMediaTimingFunction), functionWithName: &*NSString::from_str("easeIn")];
+                    let _: () = msg_send![&*s, setTimingFunction: &*ease];
+                    s
+                };
+                let _: () = msg_send![&*anim, setFromValue: a as *const AnyObject];
+                let _: () = msg_send![&*anim, setToValue: b as *const AnyObject];
+                let _: () = msg_send![&*mask, addAnimation: &*anim, forKey: &*NSString::from_str("island")];
+            }
+            CGPathRelease(a);
+            CGPathRelease(b);
+        }
+    }
+
+    /// Open: the window jumps to its full size at once, and the mask grows
+    /// from the notch with a spring.
+    pub fn grow(id: egui::ViewportId, at: Rect, from: super::Shape, to: super::Shape) {
+        let Some(mtm) = MainThreadMarker::new() else { return };
+        let Some((root, window)) = layer(id) else { return };
+        let frame = NSRect::new(
+            objc2_foundation::NSPoint::new(at.left() as f64, top(mtm) - at.bottom() as f64),
+            objc2_foundation::NSSize::new(at.width() as f64, at.height() as f64),
+        );
+        window.setFrame_display(frame, true);
+        morph(&root, at.size(), from, to, true, 0.0);
+    }
+
+    /// Close: the mask folds back into the notch in `dur`; the window
+    /// goes small after.
+    pub fn shrink(id: egui::ViewportId, from: super::Shape, to: super::Shape, dur: std::time::Duration) {
+        let Some((root, _)) = layer(id) else { return };
+        let win = Vec2::new(from.right + from.e, from.h);
+        morph(&root, win, from, to, false, dur.as_secs_f64());
+    }
+
+    /// The open island in a window that changed size: the mask follows.
+    pub fn refit(id: egui::ViewportId, to: super::Shape) {
+        let Some((root, _)) = layer(id) else { return };
+        let win = Vec2::new(to.right + to.e, to.h);
+        morph(&root, win, to, to, false, 0.0);
+    }
+
+    /// CGPathRef, for `setPath:`.
+    #[repr(transparent)]
+    struct PathRef(*mut std::ffi::c_void);
+    unsafe impl objc2::Encode for PathRef {
+        const ENCODING: objc2::Encoding = objc2::Encoding::Pointer(&objc2::Encoding::Struct("CGPath", &[]));
+    }
+
+    /// Closed: no mask (the window is the notch's size).
+    pub fn unmask(id: egui::ViewportId) {
+        let Some((root, _)) = layer(id) else { return };
+        unsafe {
+            let mask: Option<Retained<AnyObject>> = msg_send![&*root, mask];
+            if mask.is_some() {
+                let _: () = msg_send![class!(CATransaction), begin];
+                let _: () = msg_send![class!(CATransaction), setDisableActions: true];
+                let _: () = msg_send![&*root, setMask: std::ptr::null::<AnyObject>()];
+                let _: () = msg_send![class!(CATransaction), commit];
+            }
+        }
+    }
+
     /// Esc is held, wherever the keys go (no permission needed to read it).
     pub fn esc_down() -> bool {
         #[link(name = "CoreGraphics", kind = "framework")]
@@ -474,6 +681,10 @@ mod mac {
     pub fn esc_down() -> bool {
         false
     }
+    pub fn grow(_id: egui::ViewportId, _at: egui::Rect, _from: super::Shape, _to: super::Shape) {}
+    pub fn shrink(_id: egui::ViewportId, _from: super::Shape, _to: super::Shape, _dur: std::time::Duration) {}
+    pub fn unmask(_id: egui::ViewportId) {}
+    pub fn refit(_id: egui::ViewportId, _to: super::Shape) {}
     pub fn take_esc() -> bool {
         false
     }
@@ -521,8 +732,11 @@ mod tests {
     }
 
     #[test]
-    fn ease_ends_where_it_should() {
-        assert!(ease(0.0).abs() < 1e-5);
-        assert!((ease(1.0) - 1.0).abs() < 1e-5);
+    fn the_closed_shape_is_the_notch_in_the_middle_of_the_window() {
+        let win = Vec2::new(400.0, 600.0);
+        let c = Shape::closed(win, Vec2::new(188.0, 32.0), true);
+        assert_eq!((c.left, c.right, c.h, c.e), (106.0, 294.0, 32.0, 0.0));
+        let o = Shape::open(win);
+        assert_eq!((o.left, o.right, o.h), (EAR, 400.0 - EAR, 600.0));
     }
 }

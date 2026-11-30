@@ -1002,6 +1002,11 @@ impl App {
             }
         }
         let just_hid = self.last_hide.elapsed().as_millis() < 350;
+        if self.setup.is_none() && super::onboard::is_done() && super::place::get().notch() {
+            // the widgets live in the notch: the icon just opens the app
+            super::panel::open_app(self, ctx);
+            return;
+        }
         if self.setup.is_some() && self.mode == Mode::Panel {
             // until setup is finished the menu bar only leads back to it
             self.open_setup_window(ctx);
