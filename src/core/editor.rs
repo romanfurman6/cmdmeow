@@ -30,7 +30,8 @@ const TOP_H: f32 = 52.0;
 /// The list of widgets on the left of Settings › Widgets: as wide as there is
 /// room for, between these.
 const LIST_W: f32 = 184.0;
-const LIST_MIN_W: f32 = 140.0;
+/// Wide enough for the longest widget name ("Keep Awake", "Screenshot") with its glyph: names are never cut.
+const LIST_MIN_W: f32 = 176.0;
 /// Room on each side of the panel preview.
 const PREVIEW_PAD: f32 = 12.0;
 
