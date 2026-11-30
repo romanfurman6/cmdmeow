@@ -16,11 +16,26 @@ use std::sync::Mutex;
 
 /// Not a tool: the row opens Settings › About.
 const SETTINGS: &str = "settings";
+/// Not a tool: the row opens Settings › General and lights "Where CmdMeow lives".
+const NOTCH: &str = "notch";
+/// Not a tool: the row opens Settings › Widgets.
+const WIDGETS: &str = "widgets";
+
+/// Where a row leads.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Go {
+    Tool(usize),
+    Settings,
+    Notch,
+    Widgets,
+}
 
 /// What a version changed: (version, tool id or [`SETTINGS`], its text).
 /// Every `CHANGED` row needs one here (a test checks). Append per release.
 type Text = fn() -> &'static str;
 const NOTES: &[(&str, &str, Text)] = &[
+    ("0.2.2", NOTCH, || ts!("new.v022_notch")),
+    ("0.2.2", WIDGETS, || ts!("new.v022_widgets")),
     ("0.2.2", "claude", || ts!("new.v022_claude")),
     ("0.2.2", "cleanup", || ts!("new.v022_cleanup")),
     ("0.2.2", "uninstaller", || ts!("new.v022_uninstaller")),
@@ -137,13 +152,16 @@ pub fn window_frame(app: &mut App, ctx: &Context) {
         OPEN.store(true, Ordering::Relaxed);
     }
     // rows: the tools this version changed that are on, then the rest
-    let rows: Vec<(Option<usize>, Text)> = notes_for(version())
+    let rows: Vec<(Go, Text)> = notes_for(version())
         .filter_map(|(tid, k)| {
-            if tid == SETTINGS {
-                return Some((None, k));
+            match tid {
+                SETTINGS => return Some((Go::Settings, k)),
+                NOTCH => return Some((Go::Notch, k)),
+                WIDGETS => return Some((Go::Widgets, k)),
+                _ => {}
             }
             let i = app.page_tools().into_iter().find(|&i| app.tools[i].id() == tid)?;
-            Some((Some(i), k))
+            Some((Go::Tool(i), k))
         })
         .collect();
     if rows.is_empty() {
@@ -165,7 +183,7 @@ pub fn window_frame(app: &mut App, ctx: &Context) {
         .collect();
     let row_h: Vec<f32> = galleys.iter().map(|g| 10.0 + 16.0 + 3.0 + g.size().y + 10.0).collect();
     let h = HEAD + row_h.iter().sum::<f32>() + 8.0;
-    let mut go: Option<Option<usize>> = None;
+    let mut go: Option<Go> = None;
     let (x, close) = crate::kit::modal::details(ctx, id(), W, h, |ui, m| {
         let p = ui.painter().clone();
         p.text(Pos2::new(m.left() + EDGE, m.top() + 26.0), Align2::LEFT_CENTER, ts!("new.title"), bold(15.0), TEXT());
@@ -181,12 +199,14 @@ pub fn window_frame(app: &mut App, ctx: &Context) {
                 p.rect_filled(r, LIT_R, white(ROW_HOVER));
             }
             let (ic, col, name) = match tool {
-                Some(i) => {
+                Go::Tool(i) => {
                     let t = &app.tools[*i];
                     let b = t.badge();
                     (b.icon, b.color, t.name().to_string())
                 }
-                None => (Icon::Gear, tint::NEUTRAL(), ts!("app.settings").to_string()),
+                Go::Settings => (Icon::Gear, tint::NEUTRAL(), ts!("app.settings").to_string()),
+                Go::Notch => (Icon::Laptop, tint::NEUTRAL(), ts!("new.notch").to_string()),
+                Go::Widgets => (Icon::Window, tint::NEUTRAL(), ts!("app.tab_widgets").to_string()),
             };
             let top = y + 10.0;
             icon(&p, ic, Rect::from_min_size(Pos2::new(m.left() + EDGE, top), Vec2::splat(16.0)), col);
@@ -202,15 +222,25 @@ pub fn window_frame(app: &mut App, ctx: &Context) {
     });
     if let Some(target) = go {
         match target {
-            Some(i) => {
+            Go::Tool(i) => {
                 app.page = i;
                 app.settings_open = false;
                 app.drag = None;
                 super::updated::seen(app.tools[i].id());
             }
-            None => {
+            Go::Settings => {
                 app.settings_open = true;
                 app.settings_tab = super::editor::TAB_ABOUT;
+            }
+            Go::Notch => {
+                app.settings_open = true;
+                app.settings_tab = super::editor::TAB_GENERAL;
+                super::place::reveal(ctx.input(|i| i.time));
+            }
+            Go::Widgets => {
+                app.settings_open = true;
+                app.settings_tab = super::editor::TAB_WIDGETS;
+                app.drag = None;
             }
         }
     }

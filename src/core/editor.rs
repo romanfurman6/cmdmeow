@@ -68,6 +68,8 @@ fn tab_names() -> [&'static str; 7] {
 const TAB_ORDER: [usize; 7] = [2, 1, 3, 4, 5, 0, 6];
 /// The tab Settings opens on from the sidebar.
 pub const TAB_GENERAL: usize = 2;
+/// Settings › Widgets.
+pub const TAB_WIDGETS: usize = 0;
 /// Settings › Tools.
 pub const TAB_TOOLS: usize = 1;
 /// Settings › About.
@@ -833,6 +835,10 @@ fn general_list(app: &mut App, ui: &mut Ui, body: Rect) -> f32 {
     // (without the icon it still shows the recording clock)
     let rb = row(2);
     hairline(&p, Pos2::new(rb.left() + 16.0, rb.top()), Pos2::new(rb.right() - 16.0, rb.top()));
+    // opened from What's new: the row is lit for a moment ("Show where")
+    if let Some(k) = super::place::revealed(ui.ctx()) {
+        crate::kit::glass::reveal::row_in(&p, rb, k, ACCENT());
+    }
     p.text(Pos2::new(rb.left() + 16.0, rb.center().y), Align2::LEFT_CENTER, ts!("app.place.title"), font(13.0), TEXT());
     {
         use super::place::{self, Place};
