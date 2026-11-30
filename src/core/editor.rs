@@ -127,40 +127,24 @@ fn gallery(app: &App, query: &str) -> Vec<(String, Vec<Item>)> {
     let mut groups = Vec::new();
     for (_, t) in app.tools.iter().enumerate().filter(|(i, _)| app.tool_on(*i)) {
         let b = t.badge();
+        // each widget, then its Button (0.5:1, a widget of its own) right under it
         let items: Vec<Item> = t
             .widgets()
             .into_iter()
-            .map(|w| {
+            .flat_map(|w| {
                 let key = widget_key(t.id(), w.id);
-                Item { added: added(&key), key: Some(key), title: w.title.into(), words: format!("{} {}", t.name(), w.about), glyph: b.icon, color: b.color }
+                let mut v = vec![Item { added: added(&key), key: Some(key.clone()), title: w.title.into(), words: format!("{} {}", t.name(), w.about), glyph: b.icon, color: b.color }];
+                if crate::core::tool::spec_for(w, true).is_some() {
+                    let key = format!("{key}{}", crate::core::tool::BUTTON_SUFFIX);
+                    v.push(Item { added: added(&key), key: Some(key), title: format!("{} · {}", w.title, ts!("app.size_button")), words: format!("{} {}", t.name(), w.about), glyph: b.icon, color: b.color });
+                }
+                v
             })
             .filter(|it| matches(query, &it.title, &it.words))
             .collect();
         if !items.is_empty() {
             groups.push((t.name().to_string(), items));
         }
-    }
-    // Buttons (0.5:1), each a widget of its own, after the tools
-    let buttons: Vec<Item> = app
-        .tools
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| app.tool_on(*i))
-        .flat_map(|(_, t)| {
-            let b = t.badge();
-            t.widgets()
-                .into_iter()
-                .filter_map(|w| crate::core::tool::spec_for(w, true))
-                .map(|w| {
-                    let key = format!("{}{}", widget_key(t.id(), w.id), crate::core::tool::BUTTON_SUFFIX);
-                    Item { added: added(&key), key: Some(key), title: w.title.into(), words: format!("{} {} {}", t.name(), w.about, ts!("app.buttons")), glyph: b.icon, color: b.color }
-                })
-                .collect::<Vec<_>>()
-        })
-        .filter(|it| matches(query, &it.title, &it.words))
-        .collect();
-    if !buttons.is_empty() {
-        groups.push((ts!("app.buttons").to_string(), buttons));
     }
     groups
 }
