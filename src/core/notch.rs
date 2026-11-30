@@ -275,7 +275,7 @@ pub fn ui(app: &mut App, ctx: &egui::Context, cx: &mut Cx) {
             // one more pass when it's folded, to make the window small again
             // (on the app's context: a pass asked of the island alone was
             // dropped, and the window stayed big until the pointer moved)
-            ctx.request_repaint_after(CLOSE_ANIM + Duration::from_millis(15));
+            ctx.request_repaint_after_for(CLOSE_ANIM + Duration::from_millis(15), ViewportId::ROOT);
         }
         let full = ui.max_rect();
         if !big && !was_closing && full.width() <= notch.width() + 1.0 {
@@ -284,7 +284,7 @@ pub fn ui(app: &mut App, ctx: &egui::Context, cx: &mut Cx) {
             mac::unmask(id);
         } else if !big && !was_closing {
             // the window is still shrinking: look again shortly
-            ctx.request_repaint_after(Duration::from_millis(30));
+            ctx.request_repaint_after_for(Duration::from_millis(30), ViewportId::ROOT);
         }
         let p = ui.painter().clone();
         if !big {
