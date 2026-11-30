@@ -1550,11 +1550,15 @@ fn empty_note(p: &egui::Painter, r: Rect, msg: &str) {
 /// Nothing to show on All: an API key with no spend this month and no
 /// budget, or a checked sign-in with no limits and no tokens.
 fn blank(i: &UsageInfo) -> bool {
+    blank_with(i, budget(i).is_some())
+}
+
+fn blank_with(i: &UsageInfo, has_budget: bool) -> bool {
     if !i.scanned || i.loading || i.error.is_some() || i.unavailable().is_some() {
         return false;
     }
     if i.is_api() {
-        return i.local.usd_month <= 0.0 && budget(i).is_none();
+        return i.local.usd_month <= 0.0 && !has_budget;
     }
     i.accounts.is_empty() && !has_usage(i)
 }
@@ -1710,6 +1714,27 @@ mod tests {
         info.local.days[29].tokens = 500;
         let (_, days) = week_days(&info, &l).unwrap();
         assert_eq!(days.iter().filter_map(|d| d.1).sum::<f32>().round(), 40.0);
+    }
+
+    #[test]
+    fn all_providers_skips_ones_with_nothing_to_show() {
+        // Codex on an API key, $0 this month, no budget: hidden
+        let mut api = UsageInfo::new("Codex");
+        (api.scanned, api.installed, api.billing) = (true, true, Billing::Api);
+        assert!(blank_with(&api, false));
+        assert!(!blank_with(&api, true));
+        api.local.usd_month = 0.4;
+        assert!(!blank_with(&api, false));
+        // Claude Max with a 5-hour window and a week: shown
+        let mut max = UsageInfo::new("Claude");
+        (max.scanned, max.installed, max.billing) = (true, true, Billing::Subscription);
+        assert!(blank_with(&max, false));
+        max.limits = vec![Limit { label: "Current session".into(), pct: 0.0, window_secs: 5 * 3600, ..Default::default() }, Limit { label: "Current week (all models)".into(), pct: 40.0, window_secs: 7 * 86_400, ..Default::default() }];
+        assert!(!blank_with(&max, false));
+        // still loading: never hidden
+        let mut busy = UsageInfo::new("Gemini");
+        (busy.scanned, busy.installed, busy.loading) = (true, true, true);
+        assert!(!blank_with(&busy, false));
     }
 
     #[test]
