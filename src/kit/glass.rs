@@ -544,12 +544,22 @@ pub mod reveal {
 
     /// The ring around a row or card `r` with corner `radius`.
     pub fn rect(p: &Painter, r: Rect, radius: f32, k: f32) {
+        rect_in(p, r, radius, k, AI());
+    }
+
+    /// The ring in `color`: the AI tint for AI Check, the theme accent for
+    /// a plain "go to this setting" link.
+    pub fn rect_in(p: &Painter, r: Rect, radius: f32, k: f32, color: Color32) {
         if k <= 0.0 {
             return;
         }
-        let ai = AI();
-        p.rect_filled(r, radius, with_alpha(ai, FILL * k));
-        p.rect_stroke(r, radius, Stroke::new(RING_W, with_alpha(ai, k)), egui::StrokeKind::Inside);
+        p.rect_filled(r, radius, with_alpha(color, FILL * k));
+        p.rect_stroke(r, radius, Stroke::new(RING_W, with_alpha(color, k)), egui::StrokeKind::Inside);
+    }
+
+    /// [`row`] in `color`.
+    pub fn row_in(p: &Painter, r: Rect, k: f32, color: Color32) {
+        rect_in(p, super::lit_rect(r), super::LIT_R, k, color);
     }
 
     /// The ring on a row of a card list, inside the card like hover (H2).

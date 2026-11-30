@@ -42,6 +42,31 @@ impl Place {
 
 static PLACE: AtomicU8 = AtomicU8::new(0);
 
+/// When What's new last sent the person to the setting (egui time, bits of
+/// an f64; 0 = never).
+static REVEAL_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// What's new › Notch: light the Settings row for a moment.
+pub fn reveal(now: f64) {
+    REVEAL_AT.store(now.max(f64::MIN_POSITIVE).to_bits(), Ordering::Relaxed);
+}
+
+/// The Settings row's ring strength (1 → 0) while it shows; asks for the
+/// frames it needs and nothing once it's gone.
+pub fn revealed(ctx: &egui::Context) -> Option<f32> {
+    let at = f64::from_bits(REVEAL_AT.load(Ordering::Relaxed));
+    if at <= 0.0 {
+        return None;
+    }
+    let k = crate::kit::glass::reveal::strength(ctx.input(|i| i.time) - at);
+    if k <= 0.0 {
+        REVEAL_AT.store(0, Ordering::Relaxed);
+        return None;
+    }
+    ctx.request_repaint();
+    Some(k)
+}
+
 pub fn get() -> Place {
     Place::ALL[(PLACE.load(Ordering::Relaxed) as usize).min(Place::ALL.len() - 1)]
 }
