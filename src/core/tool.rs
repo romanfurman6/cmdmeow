@@ -101,6 +101,26 @@ impl WidgetSpec {
     }
 }
 
+/// The Button of a widget is a widget of its own: its key is the widget's
+/// key with this after it, and it comes only in 0.5:1.
+pub const BUTTON_SUFFIX: &str = "~button";
+pub const BUTTON_ONLY: &[Size] = &[Size::S05];
+
+/// The widget `spec` as listed for `key`: the Button (`…~button`) only in
+/// 0.5:1, the widget itself in its other sizes. `None`: no Button to make.
+pub fn spec_for(spec: WidgetSpec, button: bool) -> Option<WidgetSpec> {
+    let has = spec.sizes.first() == Some(&Size::S05);
+    if button {
+        return has.then_some(WidgetSpec { sizes: BUTTON_ONLY, size: Size::S05, default_on: false, ..spec });
+    }
+    if has && spec.sizes.len() > 1 {
+        let sizes = &spec.sizes[1..];
+        let size = if spec.size == Size::S05 { sizes[0] } else { spec.size };
+        return Some(WidgetSpec { sizes, size, ..spec });
+    }
+    Some(spec)
+}
+
 /// Every size but Large.
 pub const UP_TO_MEDIUM: &[Size] = &[Size::S11, Size::S12, Size::S14, Size::S24];
 /// The Button and every size but Large: action widgets.
@@ -398,6 +418,18 @@ pub fn newly_broken() -> Vec<ToolId> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_button_is_a_widget_of_its_own() {
+        let w = WidgetSpec { id: "card", title: "Clean", about: "", sizes: &[Size::S05, Size::S12, Size::S14], size: Size::S12, default_on: true };
+        let b = spec_for(w, true).unwrap();
+        assert_eq!((b.sizes, b.size, b.default_on), (BUTTON_ONLY, Size::S05, false));
+        let full = spec_for(w, false).unwrap();
+        assert_eq!((full.sizes, full.size), (&[Size::S12, Size::S14][..], Size::S12));
+        let no = WidgetSpec { sizes: &[Size::S11], size: Size::S11, ..w };
+        assert!(spec_for(no, true).is_none());
+        assert_eq!(spec_for(no, false).unwrap().sizes, &[Size::S11][..]);
+    }
+
     use super::*;
 
     #[test]

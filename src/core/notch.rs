@@ -605,6 +605,87 @@ mod mac {
         }
     }
 
+    #[link(name = "QuartzCore", kind = "framework")]
+    extern "C" {
+        fn CACurrentMediaTime() -> f64;
+    }
+
+    /// Widgets fade in after the shape starts to open.
+    const FADE_IN_AFTER: f64 = 0.06;
+    const FADE_IN: f64 = 0.18;
+    /// And out before it folds.
+    const FADE_OUT: f64 = 0.08;
+
+    /// A black layer over the whole island, above what egui draws: its
+    /// opacity going 1 → 0 fades the widgets in on black with no egui frames.
+    /// `shown`: the widgets show (veil off). Carries on from where it is on
+    /// screen if it is still fading.
+    fn veil(root: &AnyObject, win: Vec2, shown: bool) {
+        use objc2_foundation::NSString;
+        unsafe {
+            let _: () = msg_send![class!(CATransaction), begin];
+            let _: () = msg_send![class!(CATransaction), setDisableActions: true];
+            let name = NSString::from_str("cmdmeow-veil");
+            let subs: Option<Retained<objc2_foundation::NSArray<AnyObject>>> = msg_send![root, sublayers];
+            let found = subs.and_then(|a| a.iter().find(|l| {
+                let n: Option<Retained<NSString>> = msg_send![&**l, name];
+                n.is_some_and(|n| n.to_string() == "cmdmeow-veil")
+            }));
+            let layer = match found {
+                Some(l) => l,
+                None => {
+                    let l: Retained<AnyObject> = msg_send![class!(CALayer), layer];
+                    let _: () = msg_send![&*l, setName: &*name];
+                    let black: Retained<AnyObject> = msg_send![class!(NSColor), blackColor];
+                    let cg: ColorRef = msg_send![&*black, CGColor];
+                    let _: () = msg_send![&*l, setBackgroundColor: cg];
+                    let _: () = msg_send![&*l, setOpacity: 0.0f32];
+                    let _: () = msg_send![root, addSublayer: &*l];
+                    l
+                }
+            };
+            let frame = NSRect::new(objc2_foundation::NSPoint::new(0.0, 0.0), objc2_foundation::NSSize::new(win.x as f64, win.y as f64));
+            let _: () = msg_send![&*layer, setFrame: frame];
+            let fade = NSString::from_str("fade");
+            let running: Option<Retained<AnyObject>> = msg_send![&*layer, animationForKey: &*fade];
+            let mut from: f32 = if shown { 1.0 } else { 0.0 };
+            if running.is_some() {
+                let pres: Option<Retained<AnyObject>> = msg_send![&*layer, presentationLayer];
+                if let Some(pres) = pres {
+                    from = msg_send![&*pres, opacity];
+                }
+                let _: () = msg_send![&*layer, removeAnimationForKey: &*fade];
+            }
+            let to: f32 = if shown { 0.0 } else { 1.0 };
+            let _: () = msg_send![&*layer, setOpacity: to];
+            if !reduce_motion() && from != to {
+                let key = NSString::from_str("opacity");
+                let a: Retained<AnyObject> = msg_send![class!(CABasicAnimation), animationWithKeyPath: &*key];
+                let _: () = msg_send![&*a, setFromValue: &*objc2_foundation::NSNumber::new_f32(from)];
+                let _: () = msg_send![&*a, setToValue: &*objc2_foundation::NSNumber::new_f32(to)];
+                let (delay, dur, curve) = if shown { (if running.is_some() { 0.0 } else { FADE_IN_AFTER }, FADE_IN, "easeOut") } else { (0.0, FADE_OUT, "easeIn") };
+                let _: () = msg_send![&*a, setDuration: dur];
+                if delay > 0.0 {
+                    let _: () = msg_send![&*a, setBeginTime: CACurrentMediaTime() + delay];
+                    // hold the veil on until the fade starts
+                    let back = NSString::from_str("backwards");
+                    let _: () = msg_send![&*a, setFillMode: &*back];
+                }
+                let ease: Retained<AnyObject> = msg_send![class!(CAMediaTimingFunction), functionWithName: &*NSString::from_str(curve)];
+                let _: () = msg_send![&*a, setTimingFunction: &*ease];
+                let _: () = msg_send![&*layer, addAnimation: &*a, forKey: &*fade];
+            }
+            let _: () = msg_send![class!(CATransaction), commit];
+        }
+    }
+
+    /// CGColorRef, for `setBackgroundColor:`.
+    #[repr(transparent)]
+    struct ColorRef(*const std::ffi::c_void);
+    unsafe impl objc2::Encode for ColorRef {
+        const ENCODING: objc2::Encoding = objc2::Encoding::Pointer(&objc2::Encoding::Struct("CGColor", &[]));
+    }
+
     /// Open: the window jumps to its full size at once, and the mask grows
     /// from the notch with a spring.
     pub fn grow(id: egui::ViewportId, at: Rect, from: super::Outline, to: super::Outline) {
@@ -616,6 +697,7 @@ mod mac {
         );
         window.setFrame_display(frame, true);
         morph(&root, at.size(), from, to, true, 0.0);
+        veil(&root, at.size(), true);
     }
 
     /// Close: the mask folds back into the notch in `dur`; the window
@@ -624,6 +706,7 @@ mod mac {
         let Some((root, _)) = layer(id) else { return };
         let win = Vec2::new(from.right + from.e, from.h);
         morph(&root, win, from, to, false, dur.as_secs_f64());
+        veil(&root, win, false);
     }
 
     /// The open island in a window that changed size: the mask follows.
@@ -631,6 +714,7 @@ mod mac {
         let Some((root, _)) = layer(id) else { return };
         let win = Vec2::new(to.right + to.e, to.h);
         morph(&root, win, to, to, false, 0.0);
+        veil(&root, win, true);
     }
 
     /// CGPathRef, for `setPath:` and `path`.
@@ -649,6 +733,14 @@ mod mac {
                 let _: () = msg_send![class!(CATransaction), begin];
                 let _: () = msg_send![class!(CATransaction), setDisableActions: true];
                 let _: () = msg_send![&*root, setMask: std::ptr::null::<AnyObject>()];
+                let subs: Option<Retained<objc2_foundation::NSArray<AnyObject>>> = msg_send![&*root, sublayers];
+                for l in subs.iter().flat_map(|a| a.iter()) {
+                    let n: Option<Retained<objc2_foundation::NSString>> = msg_send![&*l, name];
+                    if n.is_some_and(|n| n.to_string() == "cmdmeow-veil") {
+                        let _: () = msg_send![&*l, removeAllAnimations];
+                        let _: () = msg_send![&*l, setOpacity: 0.0f32];
+                    }
+                }
                 let _: () = msg_send![class!(CATransaction), commit];
             }
         }

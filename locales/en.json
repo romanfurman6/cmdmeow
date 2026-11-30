@@ -2232,7 +2232,8 @@
       "menubar": "Menu bar",
       "notch": "Notch"
     },
-    "size_button": "Button"
+    "size_button": "Button",
+    "buttons": "Buttons"
   },
   "new": {
     "title": "What's new",
