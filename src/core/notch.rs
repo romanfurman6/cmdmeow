@@ -159,13 +159,21 @@ pub fn ui(app: &mut App, ctx: &egui::Context, cx: &mut Cx) {
     let mouse = mac::mouse();
     let over_notch = mouse.is_some_and(|p| g.notch.expand2(Vec2::new(0.0, 1.0)).contains(p));
     let over_island = mouse.is_some_and(|p| rect.contains(p));
+    // during the fold the window is still the open island's
+    let over_full = mouse.is_some_and(|p| window_rect(&g, true, body_w, content_h).contains(p));
     let mut changed = false;
     STATE.with(|s| {
         let mut s = s.borrow_mut();
         if s.hold && !over_notch {
             s.hold = false;
         }
-        if !s.open {
+        if !s.open && s.closing.is_some() && (over_notch || over_full) && !s.hold {
+            // back in while it folds: it opens right back from where it is
+            s.open = true;
+            s.left = None;
+            s.rest = None;
+            changed = true;
+        } else if !s.open {
             if over_notch && !s.hold {
                 let t = *s.rest.get_or_insert(now);
                 if now - t >= OPEN_AFTER {
@@ -265,10 +273,16 @@ pub fn ui(app: &mut App, ctx: &egui::Context, cx: &mut Cx) {
             });
             // one more pass when it's folded, to make the window small again
             ui.ctx().request_repaint_after(CLOSE_ANIM + Duration::from_millis(15));
-        } else if !open && !was_closing {
-            mac::unmask(id);
         }
         let full = ui.max_rect();
+        if !big && !was_closing && full.width() <= notch.width() + 1.0 {
+            // only once the window is the notch's size again: the last
+            // frame of the open island is still in it until egui redraws
+            mac::unmask(id);
+        } else if !big && !was_closing {
+            // the window is still shrinking: look again shortly
+            ui.ctx().request_repaint_after(Duration::from_millis(30));
+        }
         let p = ui.painter().clone();
         if !big {
             // closed: the notch itself; without one, a faint strip
@@ -561,7 +575,6 @@ mod mac {
             let frame = NSRect::new(objc2_foundation::NSPoint::new(0.0, 0.0), objc2_foundation::NSSize::new(win.x as f64, win.y as f64));
             let _: () = msg_send![&*mask, setFrame: frame];
             let _: () = msg_send![&*mask, setPath: PathRef(b)];
-            let _: () = msg_send![class!(CATransaction), commit];
             if (spring || dur > 0.0) && !reduce_motion() {
                 let key = NSString::from_str("path");
                 let anim: Retained<AnyObject> = if spring {
@@ -583,6 +596,9 @@ mod mac {
                 let _: () = msg_send![&*anim, setToValue: b as *const AnyObject];
                 let _: () = msg_send![&*mask, addAnimation: &*anim, forKey: &*island];
             }
+            // the new path and its animation land in the same frame (a
+            // frame of the bare end shape blinked otherwise)
+            let _: () = msg_send![class!(CATransaction), commit];
             drop(pres_keep);
             CGPathRelease(a);
             CGPathRelease(b);
