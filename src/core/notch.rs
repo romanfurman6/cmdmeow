@@ -275,7 +275,14 @@ pub fn ui(app: &mut App, ctx: &egui::Context, cx: &mut Cx) {
             // one more pass when it's folded, to make the window small again
             // (on the app's context: a pass asked of the island alone was
             // dropped, and the window stayed big until the pointer moved)
-            ctx.request_repaint_after_for(CLOSE_ANIM + Duration::from_millis(15), ViewportId::ROOT);
+            // from a thread: right after launch a timed repaint came ~5 s late
+            let wake = ctx.clone();
+            let _ = std::thread::Builder::new().name("notch-fold".into()).spawn(move || {
+                std::thread::sleep(CLOSE_ANIM + Duration::from_millis(15));
+                wake.request_repaint_of(ViewportId::ROOT);
+                std::thread::sleep(Duration::from_millis(60));
+                wake.request_repaint_of(ViewportId::ROOT);
+            });
         }
         let full = ui.max_rect();
         if !big && !was_closing && full.width() <= notch.width() + 1.0 {
@@ -725,6 +732,7 @@ mod mac {
             objc2_foundation::NSPoint::new(at.left() as f64, top(mtm) - at.bottom() as f64),
             objc2_foundation::NSSize::new(at.width() as f64, at.height() as f64),
         );
+        let _: () = unsafe { msg_send![&*window, setIgnoresMouseEvents: false] };
         window.setFrame_display(frame, true);
         morph(&root, at.size(), from, to, true, 0.0);
         veil(&root, at.size(), true);
@@ -733,7 +741,10 @@ mod mac {
     /// Close: the mask folds back into the notch in `dur`; the window
     /// goes small after.
     pub fn shrink(id: egui::ViewportId, from: super::Outline, to: super::Outline, dur: std::time::Duration) {
-        let Some((root, _)) = layer(id) else { return };
+        let Some((root, window)) = layer(id) else { return };
+        // clicks go through at once: the window stays big (masked) until
+        // egui makes it small, and must not take them meanwhile
+        let _: () = unsafe { msg_send![&*window, setIgnoresMouseEvents: true] };
         let win = Vec2::new(from.right + from.e, from.h);
         morph(&root, win, from, to, false, dur.as_secs_f64());
         veil(&root, win, false);
@@ -756,7 +767,9 @@ mod mac {
 
     /// Closed: no mask (the window is the notch's size).
     pub fn unmask(id: egui::ViewportId) {
-        let Some((root, _)) = layer(id) else { return };
+        let Some((root, window)) = layer(id) else { return };
+        // notch-sized again: hover on it wakes the app
+        let _: () = unsafe { msg_send![&*window, setIgnoresMouseEvents: false] };
         unsafe {
             let mask: Option<Retained<AnyObject>> = msg_send![&*root, mask];
             if mask.is_some() {
