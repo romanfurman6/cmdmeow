@@ -149,6 +149,7 @@ pub fn ui(app: &mut App, ctx: &egui::Context, cx: &mut Cx) {
     let body_w = body_width(if g.real { g.notch.width() } else { 0.0 }, panel::title_width(app, ctx));
     let open = STATE.with(|s| s.borrow().open);
     let rect = window_rect(&g, open, body_w, content_h);
+    mac::set_open(open);
     // Esc closes it even when another app has the keys (opened by hover,
     // the island never takes them)
     let esc = mac::esc_down();
@@ -482,6 +483,33 @@ mod mac {
         }
         std::mem::forget(global);
         std::mem::forget(local);
+        // the monitors missed the first short tap after launch (M1: a
+        // 30 ms Esc was lost until a key had gone by): while the island is
+        // open, also look at Esc every 8 ms off the main thread, no egui frames
+        let ctx_p = ctx.clone();
+        let _ = std::thread::Builder::new().name("notch-esc".into()).spawn(move || {
+            let mut was = false;
+            loop {
+                if !OPEN.load(Ordering::Relaxed) {
+                    was = false;
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                    continue;
+                }
+                let down = esc_down();
+                if down && !was {
+                    ESC.store(true, Ordering::Relaxed);
+                    ctx_p.request_repaint();
+                }
+                was = down;
+                std::thread::sleep(std::time::Duration::from_millis(8));
+            }
+        });
+    }
+
+    /// The island is open (for the Esc watcher).
+    pub static OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    pub fn set_open(on: bool) {
+        OPEN.store(on, std::sync::atomic::Ordering::Relaxed);
     }
 
     #[allow(non_snake_case)]
@@ -817,6 +845,7 @@ mod mac {
         false
     }
     pub fn watch_esc(_ctx: &egui::Context) {}
+    pub fn set_open(_on: bool) {}
     pub fn setup(_id: egui::ViewportId, _at: egui::Rect) -> bool {
         true
     }
