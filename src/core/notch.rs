@@ -72,7 +72,7 @@ const CLOSE_ANIM: Duration = Duration::from_millis(220);
 /// `w` wide centred in a `win_w` window, `h` tall, bottom corners `r`,
 /// and the two concave ears `e` wide where it meets the menu bar.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Shape {
+pub struct Outline {
     pub left: f32,
     pub right: f32,
     pub h: f32,
@@ -80,15 +80,15 @@ pub struct Shape {
     pub e: f32,
 }
 
-impl Shape {
+impl Outline {
     /// The open island filling the window.
-    pub fn open(win: Vec2) -> Shape {
-        Shape { left: EAR, right: win.x - EAR, h: win.y, r: R_OPEN, e: EAR }
+    pub fn open(win: Vec2) -> Outline {
+        Outline { left: EAR, right: win.x - EAR, h: win.y, r: R_OPEN, e: EAR }
     }
     /// The notch itself (or the strip), centred in the window.
-    pub fn closed(win: Vec2, notch: Vec2, real: bool) -> Shape {
+    pub fn closed(win: Vec2, notch: Vec2, real: bool) -> Outline {
         let x = win.x / 2.0;
-        Shape { left: x - notch.x / 2.0, right: x + notch.x / 2.0, h: notch.y, r: if real { 10.0 } else { notch.y / 2.0 }, e: 0.0 }
+        Outline { left: x - notch.x / 2.0, right: x + notch.x / 2.0, h: notch.y, r: if real { 10.0 } else { notch.y / 2.0 }, e: 0.0 }
     }
 }
 
@@ -238,9 +238,9 @@ pub fn ui(app: &mut App, ctx: &egui::Context, cx: &mut Cx) {
         // at its full size)
         let (shown, was_closing) = STATE.with(|s| (s.borrow().shown, s.borrow().closing.is_some()));
         let win = rect.size();
-        let small = Shape::closed(win, notch.size(), real);
+        let small = Outline::closed(win, notch.size(), real);
         if open && !shown {
-            mac::grow(id, rect, small, Shape::open(win));
+            mac::grow(id, rect, small, Outline::open(win));
             STATE.with(|s| {
                 let mut s = s.borrow_mut();
                 s.shown = true;
@@ -250,10 +250,10 @@ pub fn ui(app: &mut App, ctx: &egui::Context, cx: &mut Cx) {
             ui.ctx().request_repaint();
         } else if open && STATE.with(|s| s.borrow().win) != win {
             // more or fewer widgets: the window changed, so does the mask
-            mac::refit(id, Shape::open(win));
+            mac::refit(id, Outline::open(win));
             STATE.with(|s| s.borrow_mut().win = win);
         } else if !open && shown {
-            mac::shrink(id, Shape::open(win), small, CLOSE_ANIM);
+            mac::shrink(id, Outline::open(win), small, CLOSE_ANIM);
             STATE.with(|s| {
                 let mut s = s.borrow_mut();
                 s.shown = false;
@@ -479,7 +479,7 @@ mod mac {
 
     /// A CGPath of `s` (always the same elements, so one animates into the
     /// other); `up`: the layer's y grows upwards in an `h` tall window.
-    unsafe fn path(s: super::Shape, h: f32, up: bool) -> *mut std::ffi::c_void {
+    unsafe fn path(s: super::Outline, h: f32, up: bool) -> *mut std::ffi::c_void {
         let y = |v: f32| if up { (h - v) as f64 } else { v as f64 };
         let x = |v: f32| v as f64;
         let n = std::ptr::null();
@@ -519,7 +519,7 @@ mod mac {
     /// Put the mask `to` on the window and animate it there from `from`
     /// (a spring, or `dur` eased in when `spring` is false).
     /// `dur` 0 and no spring: just set it.
-    fn morph(root: &AnyObject, win: Vec2, from: super::Shape, to: super::Shape, spring: bool, dur: f64) {
+    fn morph(root: &AnyObject, win: Vec2, from: super::Outline, to: super::Outline, spring: bool, dur: f64) {
         use objc2_foundation::NSString;
         unsafe {
             let up: bool = {
@@ -587,7 +587,7 @@ mod mac {
 
     /// Open: the window jumps to its full size at once, and the mask grows
     /// from the notch with a spring.
-    pub fn grow(id: egui::ViewportId, at: Rect, from: super::Shape, to: super::Shape) {
+    pub fn grow(id: egui::ViewportId, at: Rect, from: super::Outline, to: super::Outline) {
         let Some(mtm) = MainThreadMarker::new() else { return };
         let Some((root, window)) = layer(id) else { return };
         let frame = NSRect::new(
@@ -600,14 +600,14 @@ mod mac {
 
     /// Close: the mask folds back into the notch in `dur`; the window
     /// goes small after.
-    pub fn shrink(id: egui::ViewportId, from: super::Shape, to: super::Shape, dur: std::time::Duration) {
+    pub fn shrink(id: egui::ViewportId, from: super::Outline, to: super::Outline, dur: std::time::Duration) {
         let Some((root, _)) = layer(id) else { return };
         let win = Vec2::new(from.right + from.e, from.h);
         morph(&root, win, from, to, false, dur.as_secs_f64());
     }
 
     /// The open island in a window that changed size: the mask follows.
-    pub fn refit(id: egui::ViewportId, to: super::Shape) {
+    pub fn refit(id: egui::ViewportId, to: super::Outline) {
         let Some((root, _)) = layer(id) else { return };
         let win = Vec2::new(to.right + to.e, to.h);
         morph(&root, win, to, to, false, 0.0);
@@ -697,10 +697,10 @@ mod mac {
     pub fn esc_down() -> bool {
         false
     }
-    pub fn grow(_id: egui::ViewportId, _at: egui::Rect, _from: super::Shape, _to: super::Shape) {}
-    pub fn shrink(_id: egui::ViewportId, _from: super::Shape, _to: super::Shape, _dur: std::time::Duration) {}
+    pub fn grow(_id: egui::ViewportId, _at: egui::Rect, _from: super::Outline, _to: super::Outline) {}
+    pub fn shrink(_id: egui::ViewportId, _from: super::Outline, _to: super::Outline, _dur: std::time::Duration) {}
     pub fn unmask(_id: egui::ViewportId) {}
-    pub fn refit(_id: egui::ViewportId, _to: super::Shape) {}
+    pub fn refit(_id: egui::ViewportId, _to: super::Outline) {}
     pub fn take_esc() -> bool {
         false
     }
@@ -750,9 +750,9 @@ mod tests {
     #[test]
     fn the_closed_shape_is_the_notch_in_the_middle_of_the_window() {
         let win = Vec2::new(400.0, 600.0);
-        let c = Shape::closed(win, Vec2::new(188.0, 32.0), true);
+        let c = Outline::closed(win, Vec2::new(188.0, 32.0), true);
         assert_eq!((c.left, c.right, c.h, c.e), (106.0, 294.0, 32.0, 0.0));
-        let o = Shape::open(win);
+        let o = Outline::open(win);
         assert_eq!((o.left, o.right, o.h), (EAR, 400.0 - EAR, 600.0));
     }
 }
