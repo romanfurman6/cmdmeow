@@ -94,11 +94,14 @@ fn units() -> [&'static str; 2] {
 /// The unit switch: 28 tall (SP18), its two segments as wide as the tabs'.
 const UNIT_H: f32 = 28.0;
 
-/// The providers on the page: the one picked, or every one that's on
-/// (tools that aren't installed get no section).
+/// The providers on the page: the one picked, or every one that's on.
+/// Tools that aren't installed, and ones with nothing to show yet, get no
+/// section (all of them still show while none has anything).
 fn shown(all: &All) -> Vec<UsageInfo> {
     if ai::shows_all() {
-        backend::enabled(all).into_iter().filter(|i| i.unavailable() != Some(Availability::NotInstalled)).collect()
+        let on: Vec<UsageInfo> = backend::enabled(all).into_iter().filter(|i| i.unavailable() != Some(Availability::NotInstalled)).collect();
+        let full: Vec<UsageInfo> = on.iter().filter(|i| !blank(i)).cloned().collect();
+        if full.is_empty() { on } else { full }
     } else {
         vec![backend::with_accounts(backend::current(all).lock_ok().clone(), &settings::get())]
     }
@@ -834,10 +837,16 @@ fn week_card(ui: &mut Ui, cr: Rect, info: &UsageInfo, l: &Limit) {
             p.text(Pos2::new(o.x, o.y + 6.0), Align2::CENTER_TOP, ai::alerts::when(out, parts::now()), bold(12.0), RED());
         } else if pc.out_at.is_none() && l.pct > 0.0 && (now - start) as f32 >= len as f32 * 0.03 {
             let at_end = l.pct * len as f32 / (now - start) as f32;
-            let e = Pos2::new(plot.right(), y(at_end));
-            p.extend(Shape::dashed_line(&[at, e], Stroke::new(1.5, with_alpha(tint::CLAUDE(), 0.7)), 2.0, 3.0));
-            // under the line's end, clear of the even-use diagonal and "100%"
-            p.text(Pos2::new(e.x - 4.0, e.y + 6.0), Align2::RIGHT_TOP, format!("{at_end:.0}%"), ty::label(), TEXT_FAINT());
+            if at_end > 100.0 {
+                // near even use the line may just reach the ceiling: it stops there, unlabelled
+                let x = at.x + (plot.right() - at.x) * (100.0 - l.pct) / (at_end - l.pct);
+                p.extend(Shape::dashed_line(&[at, Pos2::new(x, y(100.0))], Stroke::new(1.5, with_alpha(tint::CLAUDE(), 0.7)), 2.0, 3.0));
+            } else {
+                let e = Pos2::new(plot.right(), y(at_end));
+                p.extend(Shape::dashed_line(&[at, e], Stroke::new(1.5, with_alpha(tint::CLAUDE(), 0.7)), 2.0, 3.0));
+                // under the line's end, clear of the even-use diagonal and "100%"
+                p.text(Pos2::new(e.x - 4.0, e.y + 6.0), Align2::RIGHT_TOP, format!("{at_end:.0}%"), ty::label(), TEXT_FAINT());
+            }
         }
     }
     p.circle(at, 4.5, tint::CLAUDE(), Stroke::new(2.0, BG()));
@@ -1538,6 +1547,22 @@ fn empty_note(p: &egui::Painter, r: Rect, msg: &str) {
     text_fit(p, Pos2::new(r.center().x, r.center().y - 8.0), Align2::CENTER_CENTER, msg, ty::body(), TEXT_FAINT(), r.width());
 }
 
+/// Nothing to show on All: an API key with no spend this month and no
+/// budget, or a checked sign-in with no limits and no tokens.
+fn blank(i: &UsageInfo) -> bool {
+    blank_with(i, budget(i).is_some())
+}
+
+fn blank_with(i: &UsageInfo, has_budget: bool) -> bool {
+    if !i.scanned || i.loading || i.error.is_some() || i.unavailable().is_some() {
+        return false;
+    }
+    if i.is_api() {
+        return i.local.usd_month <= 0.0 && !has_budget;
+    }
+    i.accounts.is_empty() && !has_usage(i)
+}
+
 /// Limits, or any tokens in the last 30 days.
 fn has_usage(cl: &UsageInfo) -> bool {
     !cl.limits.is_empty() || cl.local.days.iter().any(|d| d.tokens > 0) || !cl.local.models.is_empty()
@@ -1689,6 +1714,27 @@ mod tests {
         info.local.days[29].tokens = 500;
         let (_, days) = week_days(&info, &l).unwrap();
         assert_eq!(days.iter().filter_map(|d| d.1).sum::<f32>().round(), 40.0);
+    }
+
+    #[test]
+    fn all_providers_skips_ones_with_nothing_to_show() {
+        // Codex on an API key, $0 this month, no budget: hidden
+        let mut api = UsageInfo::new("Codex");
+        (api.scanned, api.installed, api.billing) = (true, true, Billing::Api);
+        assert!(blank_with(&api, false));
+        assert!(!blank_with(&api, true));
+        api.local.usd_month = 0.4;
+        assert!(!blank_with(&api, false));
+        // Claude Max with a 5-hour window and a week: shown
+        let mut max = UsageInfo::new("Claude");
+        (max.scanned, max.installed, max.billing) = (true, true, Billing::Subscription);
+        assert!(blank_with(&max, false));
+        max.limits = vec![Limit { label: "Current session".into(), pct: 0.0, window_secs: 5 * 3600, ..Default::default() }, Limit { label: "Current week (all models)".into(), pct: 40.0, window_secs: 7 * 86_400, ..Default::default() }];
+        assert!(!blank_with(&max, false));
+        // still loading: never hidden
+        let mut busy = UsageInfo::new("Gemini");
+        (busy.scanned, busy.installed, busy.loading) = (true, true, true);
+        assert!(!blank_with(&busy, false));
     }
 
     #[test]

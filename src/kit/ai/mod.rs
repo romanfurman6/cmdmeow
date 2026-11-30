@@ -140,6 +140,12 @@ impl UsageInfo {
         self.billing == Billing::Api
     }
     pub fn plan_title(&self) -> String {
+        // the sign-in still says "max" (max_20x) on Ultra; Ultra is the
+        // Max plan with weekly limits only, no 5-hour window
+        let weekly_only = !self.limits.is_empty() && self.limits.iter().all(|l| l.window_secs >= 6 * 86_400 || l.label.to_lowercase().contains("week"));
+        if self.tier.to_ascii_lowercase().contains("ultra") || (self.provider == "Claude" && self.plan.eq_ignore_ascii_case("max") && weekly_only) {
+            return format!("{} Ultra", self.provider);
+        }
         if self.plan.is_empty() {
             return self.provider.into();
         }
@@ -924,6 +930,12 @@ mod tests {
         assert_eq!(i.plan_title(), "Claude");
         i.plan = "max".into();
         assert_eq!(i.plan_title(), "Claude Max");
+        // Max with a 5-hour window stays Max; weekly limits only is Ultra
+        let lim = |label: &str, secs| Limit { label: label.into(), window_secs: secs, ..Default::default() };
+        i.limits = vec![lim("Current session", 5 * 3600), lim("Current week (all models)", 7 * 86_400)];
+        assert_eq!(i.plan_title(), "Claude Max");
+        i.limits = vec![lim("Current week (all models)", 7 * 86_400), lim("Current week (Fable)", 7 * 86_400)];
+        assert_eq!(i.plan_title(), "Claude Ultra");
     }
 
     #[test]

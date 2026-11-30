@@ -741,6 +741,7 @@
     "left": "left",
     "full_in": "Full in %{time}",
     "left_at_reset": "~%{pct}% left at reset",
+    "on_pace": "On pace",
     "wk": {
       "used": "Used",
       "week": "Week"

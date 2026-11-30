@@ -40,8 +40,8 @@ pub fn of(used: f32, start: i64, end: i64, now: i64) -> Option<Pace> {
     } else {
         State::OnPace
     };
-    // too early in the window to tell a rate
-    let out_at = if used > 0.0 && gone as f32 >= len as f32 * 0.03 && used < 100.0 {
+    // too early in the window to tell a rate; near even use it's no alarm
+    let out_at = if state == State::Ahead && used > 0.0 && gone as f32 >= len as f32 * 0.03 && used < 100.0 {
         let at = start + (gone as f64 * 100.0 / used as f64) as i64;
         (at < end).then_some(at)
     } else if used >= 100.0 {
@@ -79,6 +79,14 @@ mod tests {
         let p = of(62.0, 0, 1000, 480).unwrap();
         assert_eq!(p.state, State::Ahead);
         assert_eq!(p.out_at, Some(774));
+    }
+
+    #[test]
+    fn near_even_use_has_no_forecast() {
+        // 23% used 21% into the week: the line ends past 100%, but that's even use
+        let p = of(23.0, 0, 7 * 86_400, 36 * 3600).unwrap();
+        assert_eq!(p.state, State::OnPace);
+        assert_eq!(p.out_at, None);
     }
 
     #[test]

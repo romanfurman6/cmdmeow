@@ -26,7 +26,8 @@ pub fn is_weekly(l: &Limit) -> bool {
 }
 
 /// SP22: a weekly limit's caption says how the week ends at this rate:
-/// green "~15% left at reset", or red "Runs out Fri 19:10". `None` for
+/// green "~15% left at reset", dim "On pace" near even use, or red "Runs
+/// out Fri 19:10" when clearly ahead of it. `None` for
 /// other limits, or before there's a rate to tell (3% of the window).
 pub fn week_word(l: &Limit) -> Option<(String, Color32)> {
     if !is_weekly(l) {
@@ -40,6 +41,9 @@ pub fn week_word(l: &Limit) -> Option<(String, Color32)> {
     let gone = (now - (l.resets_at? - l.window_secs)) as f32;
     if l.window_secs <= 0 || gone < l.window_secs as f32 * 0.03 {
         return None;
+    }
+    if pc.state == pace::State::OnPace {
+        return Some((ts!("ai.on_pace").into(), TEXT_DIM()));
     }
     let left = (100.0 - l.pct * l.window_secs as f32 / gone).clamp(0.0, 100.0);
     Some((t!("ai.left_at_reset", pct = left : {:.0}).into_owned(), GREEN()))
@@ -213,7 +217,7 @@ pub fn day_bars(p: &egui::Painter, r: Rect, daily: &[u64], gap: f32) {
 #[cfg(test)]
 mod tests {
     use super::{buckets, now, period_days, project_names, week_word, Period};
-    use crate::kit::glass::{GREEN, RED};
+    use crate::kit::glass::{GREEN, RED, TEXT_DIM};
     use crate::kit::ai::{DayRecord, Limit};
     use chrono::NaiveDate;
 
@@ -223,6 +227,12 @@ mod tests {
         // 50% in 5 of 7 days: 70% by the reset, 30% left
         let (w, c) = week_word(&wk(50.0)).unwrap();
         assert_eq!((w.as_str(), c), ("~30% left at reset", GREEN()));
+        // 74% in 5 of 7 days (71% even): about even, no alarm
+        let (w, c) = week_word(&wk(74.0)).unwrap();
+        assert_eq!((w.as_str(), c), ("On pace", TEXT_DIM()));
+        // 1% into the week: too early to tell
+        let early = Limit { label: "Current week (all models)".into(), pct: 0.0, resets_at: Some(now() + 7 * 86_400 - 6000), window_secs: 7 * 86_400, ..Default::default() };
+        assert!(week_word(&early).is_none());
         // 80% in 5 days runs out before the reset
         let (w, c) = week_word(&wk(80.0)).unwrap();
         assert!(w.starts_with("Runs out"));
