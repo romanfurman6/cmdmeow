@@ -38,12 +38,12 @@ pub fn week_word(l: &Limit) -> Option<(String, Color32)> {
     if let Some(at) = pc.out_at {
         return Some((t!("ai.runs_out", when = alerts::when(at, now)).into_owned(), RED()));
     }
-    if pc.state == pace::State::OnPace {
-        return Some((ts!("ai.on_pace").into(), TEXT_DIM()));
-    }
     let gone = (now - (l.resets_at? - l.window_secs)) as f32;
     if l.window_secs <= 0 || gone < l.window_secs as f32 * 0.03 {
         return None;
+    }
+    if pc.state == pace::State::OnPace {
+        return Some((ts!("ai.on_pace").into(), TEXT_DIM()));
     }
     let left = (100.0 - l.pct * l.window_secs as f32 / gone).clamp(0.0, 100.0);
     Some((t!("ai.left_at_reset", pct = left : {:.0}).into_owned(), GREEN()))
@@ -230,6 +230,9 @@ mod tests {
         // 74% in 5 of 7 days (71% even): about even, no alarm
         let (w, c) = week_word(&wk(74.0)).unwrap();
         assert_eq!((w.as_str(), c), ("On pace", TEXT_DIM()));
+        // 1% into the week: too early to tell
+        let early = Limit { label: "Current week (all models)".into(), pct: 0.0, resets_at: Some(now() + 7 * 86_400 - 6000), window_secs: 7 * 86_400, ..Default::default() };
+        assert!(week_word(&early).is_none());
         // 80% in 5 days runs out before the reset
         let (w, c) = week_word(&wk(80.0)).unwrap();
         assert!(w.starts_with("Runs out"));
