@@ -258,7 +258,7 @@ fn fetch_cli(s: &Shared, dir: Option<&std::path::Path>) {
     let status: Value = status.ok().and_then(|o| serde_json::from_slice(&o.stdout).ok()).unwrap_or(Value::Null);
     let known = status["loggedIn"].as_bool();
     let plan = status["subscriptionType"].as_str().unwrap_or("").to_string();
-    let tier = ["rateLimitTier", "subscriptionTier", "tier"].iter().find_map(|k| status[*k].as_str()).unwrap_or("").to_string();
+    let tier = ["rateLimitTier", "planTier", "subscriptionTier", "tier"].iter().find_map(|k| status[*k].as_str()).unwrap_or("").to_string();
     let logged_in = known.unwrap_or(false);
     if dir.is_none() {
         cc::set_signed_in(known);

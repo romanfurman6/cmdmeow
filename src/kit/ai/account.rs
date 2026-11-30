@@ -246,6 +246,12 @@ fn with_session(mut limits: Vec<Limit>) -> Vec<Limit> {
     limits
 }
 
+/// A reply in the newer shape (Ultra and per-model weekly limits), which
+/// the fixed windows above don't cover.
+fn scoped_reply(v: &Value) -> bool {
+    ["weekly_scoped_shares", "seven_day_breakdown", "limits"].iter().any(|k| !v[*k].is_null())
+}
+
 /// Claude's limits for this sign-in.
 pub fn claude_usage(token: &str) -> Result<Vec<Limit>, ApiError> {
     let r = agent()
@@ -259,6 +265,11 @@ pub fn claude_usage(token: &str) -> Result<Vec<Limit>, ApiError> {
     // which windows the reply carries (no personal data), for the dev log
     let keys: Vec<&str> = v.as_object().map(|o| o.iter().filter(|(_, x)| !x.is_null()).map(|(k, _)| k.as_str()).collect()).unwrap_or_default();
     eprintln!("[ai] claude usage windows: {keys:?}");
+    if scoped_reply(&v) {
+        // per-model limits (Fable) and plans with no 5-hour window come in
+        // fields whose shape isn't settled: `/usage` names them as they are
+        return Err(ApiError::Other("scoped limits: reading /usage".into()));
+    }
     let limits = with_session(claude_limits(&v, now()));
     if limits.is_empty() {
         return Err(ApiError::Other("no limits in the reply".into()));
@@ -556,6 +567,8 @@ mod tests {
         assert_eq!(claude_limits(&v, now)[0].resets_at, Some(1_000_600));
         assert!(claude_limits(&json!({"error":"x"}), now).is_empty());
         // no 5-hour window running: the session shows as unused
+        assert!(scoped_reply(&json!({"seven_day":{"utilization":23},"weekly_scoped_shares":[],"limits":{}})));
+        assert!(!scoped_reply(&json!({"five_hour":{"utilization":5},"seven_day":{"utilization":23},"seven_day_opus":null})));
         let l = with_session(claude_limits(&json!({"five_hour":null,"seven_day":{"utilization":30,"resets_at":null}}), now));
         assert_eq!(l.iter().map(|l| (l.label.as_str(), l.pct)).collect::<Vec<_>>(), vec![("Current session", 0.0), ("Current week (all models)", 30.0)]);
         assert!(with_session(Vec::new()).is_empty());
