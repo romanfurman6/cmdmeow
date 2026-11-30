@@ -161,8 +161,10 @@ fn window_body(app: &mut App, outer: &mut Ui, full: Rect, draw_lights: bool, cx:
         app.settings_open = true;
         app.settings_tab = super::editor::TAB_GENERAL;
     }
-    // back to the menu bar panel
+    // back to the menu bar panel (with the notch there is none: the
+    // widgets live in the island)
     let r = Rect::from_min_size(Pos2::new(x, full.bottom() - 12.0 - 30.0), Vec2::new(w, 30.0));
+    if super::place::get().menubar() {
     let resp = ui.interact(r, ui.scope_id().with("to-panel"), Sense::click());
     let hov = ctx.animate_bool(ui.scope_id().with("to-panel-h"), resp.hovered());
     if hov > 0.0 {
@@ -172,6 +174,7 @@ fn window_body(app: &mut App, outer: &mut Ui, full: Rect, draw_lights: bool, cx:
     p.text(Pos2::new(r.left() + 34.0, r.center().y), Align2::LEFT_CENTER, ts!("app.menu_bar_panel"), font(13.0), TEXT_DIM());
     if resp.on_hover_text(ts!("app.show_panel")).clicked() {
         app.open_panel(&ctx);
+    }
     }
     let content = Rect::from_min_max(Pos2::new(side.right() + 1.0, full.top()), full.max);
     if app.settings_open {

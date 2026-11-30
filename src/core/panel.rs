@@ -357,7 +357,7 @@ fn quit_log(what: &str) {
 }
 
 /// The full app on the last tool page; with no page tools on, on Settings.
-fn open_app(app: &mut App, ctx: &egui::Context) {
+pub fn open_app(app: &mut App, ctx: &egui::Context) {
     let pages = app.page_tools();
     if pages.is_empty() {
         app.open_settings(ctx, false);
@@ -387,9 +387,11 @@ pub fn size_chips(ui: &mut Ui, rect: Rect, id: Id, offered: &[Size], cur: Size) 
     // the kit segmented look (B rules): quiet track, raised thumb
     p.rect_filled(rect, R_SMALL, white(15));
     let inner = rect.shrink(2.0);
-    let w = inner.width() / Size::ALL.len() as f32;
+    // the Button is a widget of its own: its chip only on a Button
+    let shown: Vec<Size> = Size::ALL.into_iter().filter(|z| *z != Size::S05 || offered.contains(z)).collect();
+    let w = inner.width() / shown.len() as f32;
     let mut out = None;
-    for (i, z) in Size::ALL.into_iter().enumerate() {
+    for (i, z) in shown.into_iter().enumerate() {
         let r = Rect::from_min_size(Pos2::new(inner.left() + w * i as f32, inner.top()), Vec2::new(w, inner.height())).shrink2(Vec2::new(1.0, 0.0));
         let ok = offered.contains(&z);
         let (k, face) = crate::kit::glass::segment(ui, &p, r, id.with(i), z == cur, ok);

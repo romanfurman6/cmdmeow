@@ -50,7 +50,9 @@ pub fn get() -> Place {
 /// shows in the menu bar either way).
 pub fn set(p: Place) {
     PLACE.store(Place::ALL.iter().position(|x| *x == p).unwrap_or(0) as u8, Ordering::Relaxed);
-    crate::kit::native::set_show_in_menu_bar_for(p.menubar(), p.notch());
+    // the icon stays in both: with the notch it's one click (open the app,
+    // or stop a recording), no panel
+    crate::kit::native::set_show_in_menu_bar_for(true, p.notch());
 }
 
 /// Read back what was saved (nothing saved: the menu bar).

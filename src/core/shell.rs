@@ -380,7 +380,12 @@ impl App {
         let mut v: Vec<Avail> = Vec::new();
         for t in &self.tools {
             for w in t.widgets() {
-                v.push((widget_key(t.id(), w.id), w.default_on, w.size));
+                if let Some(b) = super::tool::spec_for(w, true) {
+                    v.push((format!("{}{}", widget_key(t.id(), w.id), super::tool::BUTTON_SUFFIX), b.default_on, b.size));
+                }
+                if let Some(w) = super::tool::spec_for(w, false) {
+                    v.push((widget_key(t.id(), w.id), w.default_on, w.size));
+                }
             }
         }
         // the registry's preferred order first, the rest as the tools list them
@@ -392,9 +397,13 @@ impl App {
     /// Spec and owner of a widget key; `None` owner means the shell.
     pub fn widget_spec(&self, key: &str) -> Option<(Option<usize>, WidgetSpec)> {
         let (tool, id) = key.split_once('/')?;
+        let (id, button) = match id.strip_suffix(super::tool::BUTTON_SUFFIX) {
+            Some(id) => (id, true),
+            None => (id, false),
+        };
         let i = self.tools.iter().position(|t| t.id() == tool)?;
         let spec = self.tools[i].widgets().into_iter().find(|w| w.id == id)?;
-        Some((Some(i), spec))
+        Some((Some(i), super::tool::spec_for(spec, button)?))
     }
 
     pub fn save_widgets(&self, storage: &mut dyn eframe::Storage) {
@@ -1002,6 +1011,11 @@ impl App {
             }
         }
         let just_hid = self.last_hide.elapsed().as_millis() < 350;
+        if self.setup.is_none() && super::onboard::is_done() && super::place::get().notch() {
+            // the widgets live in the notch: the icon just opens the app
+            super::panel::open_app(self, ctx);
+            return;
+        }
         if self.setup.is_some() && self.mode == Mode::Panel {
             // until setup is finished the menu bar only leads back to it
             self.open_setup_window(ctx);
