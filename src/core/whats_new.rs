@@ -34,6 +34,7 @@ enum Go {
 /// Every `CHANGED` row needs one here (a test checks). Append per release.
 type Text = fn() -> &'static str;
 const NOTES: &[(&str, &str, Text)] = &[
+    ("0.2.3", "claude", || ts!("new.v023_claude")),
     ("0.2.2", NOTCH, || ts!("new.v022_notch")),
     ("0.2.2", WIDGETS, || ts!("new.v022_widgets")),
     ("0.2.2", "claude", || ts!("new.v022_claude")),
