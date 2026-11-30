@@ -20,7 +20,9 @@ use egui::{Color32, Pos2, Rect, Shape, Vec2, ViewportBuilder, ViewportId};
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
-pub const TITLE: &str = "CmdMeow Notch";
+/// "plain-": no system blur behind it (native::apply_glass), the island
+/// is only what the mask lets through.
+pub const TITLE: &str = "plain-notch-island";
 /// How long the pointer rests on the notch before the island opens.
 const OPEN_AFTER: Duration = Duration::from_millis(150);
 /// How long the pointer can be off the island before it closes.
@@ -207,7 +209,9 @@ pub fn ui(app: &mut App, ctx: &egui::Context, cx: &mut Cx) {
         }
         s.closing.is_some()
     });
-    let big = open || closing;
+    // also the pass that starts the fold (`shown` still set): the window
+    // keeps its size and the island stays drawn under the shrinking mask
+    let big = open || closing || STATE.with(|s| s.borrow().shown);
     let rect = window_rect(&g, big, body_w, content_h);
     let builder = ViewportBuilder::default()
         .with_title(TITLE)
@@ -745,6 +749,11 @@ mod tests {
         assert!((w - 188.0) / 2.0 >= 16.0 + 150.0 + 10.0 - 0.01);
         // never wider than the cap
         assert_eq!(body_width(188.0, 2000.0), (m::PANEL_WIDTH + 240.0).ceil());
+    }
+
+    #[test]
+    fn the_island_window_gets_no_system_blur() {
+        assert!(TITLE.starts_with(crate::kit::native::PLAIN_WINDOW));
     }
 
     #[test]
