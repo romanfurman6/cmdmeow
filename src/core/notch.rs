@@ -539,6 +539,21 @@ mod mac {
                     m
                 }
             };
+            // still moving (back in during the fold, more widgets mid-spring):
+            // carry on from where it is on screen, not from `from`
+            let island = NSString::from_str("island");
+            let running: Option<Retained<AnyObject>> = msg_send![&*mask, animationForKey: &*island];
+            let mut now: *const AnyObject = std::ptr::null();
+            let mut pres_keep: Option<Retained<AnyObject>> = None;
+            if running.is_some() {
+                let pres: Option<Retained<AnyObject>> = msg_send![&*mask, presentationLayer];
+                if let Some(pres) = pres {
+                    let p: PathRef = msg_send![&*pres, path];
+                    now = p.0 as *const AnyObject;
+                    pres_keep = Some(pres);
+                }
+                let _: () = msg_send![&*mask, removeAnimationForKey: &*island];
+            }
             let frame = NSRect::new(objc2_foundation::NSPoint::new(0.0, 0.0), objc2_foundation::NSSize::new(win.x as f64, win.y as f64));
             let _: () = msg_send![&*mask, setFrame: frame];
             let _: () = msg_send![&*mask, setPath: PathRef(b)];
@@ -560,10 +575,11 @@ mod mac {
                     let _: () = msg_send![&*s, setTimingFunction: &*ease];
                     s
                 };
-                let _: () = msg_send![&*anim, setFromValue: a as *const AnyObject];
+                let _: () = msg_send![&*anim, setFromValue: if now.is_null() { a as *const AnyObject } else { now }];
                 let _: () = msg_send![&*anim, setToValue: b as *const AnyObject];
-                let _: () = msg_send![&*mask, addAnimation: &*anim, forKey: &*NSString::from_str("island")];
+                let _: () = msg_send![&*mask, addAnimation: &*anim, forKey: &*island];
             }
+            drop(pres_keep);
             CGPathRelease(a);
             CGPathRelease(b);
         }
@@ -597,7 +613,7 @@ mod mac {
         morph(&root, win, to, to, false, 0.0);
     }
 
-    /// CGPathRef, for `setPath:`.
+    /// CGPathRef, for `setPath:` and `path`.
     #[repr(transparent)]
     struct PathRef(*mut std::ffi::c_void);
     unsafe impl objc2::Encode for PathRef {
