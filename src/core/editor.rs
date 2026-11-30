@@ -127,7 +127,8 @@ fn gallery(app: &App, query: &str) -> Vec<(String, Vec<Item>)> {
     let mut groups = Vec::new();
     for (_, t) in app.tools.iter().enumerate().filter(|(i, _)| app.tool_on(*i)) {
         let b = t.badge();
-        // each widget, then its Button (0.5:1, a widget of its own) right under it
+        // each widget, then its Button (0.5:1, a widget of its own) right
+        // under it, named just "Button" (a longer name got cut)
         let items: Vec<Item> = t
             .widgets()
             .into_iter()
@@ -136,7 +137,7 @@ fn gallery(app: &App, query: &str) -> Vec<(String, Vec<Item>)> {
                 let mut v = vec![Item { added: added(&key), key: Some(key.clone()), title: w.title.into(), words: format!("{} {}", t.name(), w.about), glyph: b.icon, color: b.color }];
                 if crate::core::tool::spec_for(w, true).is_some() {
                     let key = format!("{key}{}", crate::core::tool::BUTTON_SUFFIX);
-                    v.push(Item { added: added(&key), key: Some(key), title: format!("{} · {}", w.title, ts!("app.size_button")), words: format!("{} {}", t.name(), w.about), glyph: b.icon, color: b.color });
+                    v.push(Item { added: added(&key), key: Some(key), title: ts!("app.size_button").into(), words: format!("{} {} {}", t.name(), w.title, w.about), glyph: b.icon, color: b.color });
                 }
                 v
             })
