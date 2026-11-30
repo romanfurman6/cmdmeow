@@ -65,6 +65,9 @@ struct State {
     closing: Option<Instant>,
     /// The window size the mask was made for.
     win: Vec2,
+    /// Closed on purpose (Esc, a widget's action): the pointer passing
+    /// over the folding island doesn't open it again.
+    shut: bool,
 }
 
 /// How long the island takes to fold back into the notch.
@@ -168,7 +171,7 @@ pub fn ui(app: &mut App, ctx: &egui::Context, cx: &mut Cx) {
         if s.hold && !over_notch {
             s.hold = false;
         }
-        if !s.open && s.closing.is_some() && (over_notch || over_full) && !s.hold {
+        if !s.open && s.closing.is_some() && (over_notch || over_full) && !s.hold && !s.shut {
             // back in while it folds: it opens right back from where it is
             s.open = true;
             s.left = None;
@@ -215,6 +218,7 @@ pub fn ui(app: &mut App, ctx: &egui::Context, cx: &mut Cx) {
         let mut s = s.borrow_mut();
         if s.closing.is_some_and(|t| now - t >= CLOSE_ANIM) {
             s.closing = None;
+            s.shut = false;
         }
         s.closing.is_some()
     });
@@ -364,6 +368,7 @@ pub fn ui(app: &mut App, ctx: &egui::Context, cx: &mut Cx) {
                 s.rest = None;
                 s.left = None;
                 s.hold = by_esc;
+                s.shut = true;
             }
         });
         ctx.request_repaint();
