@@ -1,6 +1,6 @@
 [package]
 name = "cmdmeow"
-version = "0.2.2"
+version = "0.2.3"
 license = "MIT"
 edition = "2021"
 description = "A glassy macOS menu bar health monitor with an AI-judged cleanup and Space Lens"

@@ -2238,6 +2238,7 @@
   "new": {
     "title": "What's new",
     "notch": "Notch",
+    "v023_claude": "Claude Ultra: weekly limits per model · Red only when you spend fast · All providers skips empty ones",
     "v022_notch": "Widgets in an island under the notch",
     "v022_widgets": "Monitor widget · Half-height Buttons",
     "v022_claude": "Limits, Cost and Tokens tabs · This week chart · More Claude accounts · History up to All time · New widgets",
