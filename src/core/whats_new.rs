@@ -121,9 +121,24 @@ pub fn reopen() {
 }
 
 /// Screenshots: `CMDMEOW_WHATS_NEW=<version>` opens that version's list
-/// without touching the saved state.
+/// without touching the saved state. Not in the installed app: a value
+/// left in launchd (`launchctl setenv`) reaches every GUI app, and the
+/// installed CmdMeow.app must always show its own list. The Dev app and a
+/// bare binary (screenshots) still read it.
 fn forced() -> Option<String> {
+    if installed_app() {
+        return None;
+    }
     std::env::var("CMDMEOW_WHATS_NEW").ok().filter(|v| !v.is_empty())
+}
+
+/// Running from an .app bundle that isn't the Dev build.
+fn installed_app() -> bool {
+    !crate::kit::fs::is_dev() && std::env::current_exe().ok().is_some_and(|p| in_app_bundle(&p))
+}
+
+fn in_app_bundle(exe: &std::path::Path) -> bool {
+    exe.ancestors().any(|a| a.extension().is_some_and(|e| e == "app"))
 }
 
 fn id() -> Id {
@@ -255,6 +270,13 @@ pub fn window_frame(app: &mut App, ctx: &Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_bundle_counts_as_the_installed_app() {
+        use std::path::Path;
+        assert!(in_app_bundle(Path::new("/Applications/CmdMeow.app/Contents/MacOS/cmdmeow")));
+        assert!(!in_app_bundle(Path::new("/Users/me/cmdmeow/target/release/cmdmeow")));
+    }
 
     #[test]
     fn fresh_install_shows_nothing() {
