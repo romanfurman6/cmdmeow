@@ -252,8 +252,10 @@ mod native {
             let _: () = msg_send![&*root, addSublayer: &*holder];
             CGImageRelease(image);
 
-            // far enough to clear the farthest corner
-            let (cx, cy) = (from.x as f64, from.y as f64);
+            // far enough to clear the farthest corner (`from` is in egui
+            // points; a zoomed window's layers are in native ones)
+            let z = crate::kit::zoom::of(id) as f64;
+            let (cx, cy) = (from.x as f64 * z, from.y as f64 * z);
             let reach = [(0.0, 0.0), (bw, 0.0), (0.0, bh), (bw, bh)].iter().map(|(x, y)| ((x - cx).powi(2) + (y - cy).powi(2)).sqrt()).fold(1.0, f64::max);
 
             // the mask: a radial gradient, clear inside the wave, solid

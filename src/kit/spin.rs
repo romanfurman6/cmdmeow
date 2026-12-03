@@ -417,6 +417,11 @@ pub fn underlay(id: egui::ViewportId, size: Vec2, radius: f32) -> bool {
 }
 
 /// Drop window `id`'s underlay (the window closed).
+/// Viewport `id`'s zoom changed (kit::zoom): our layers in it follow.
+pub fn rezoom(id: egui::ViewportId) {
+    native::rezoom(id);
+}
+
 pub fn remove_underlay(id: egui::ViewportId) {
     native::remove_underlay(id);
 }
@@ -582,8 +587,19 @@ pub(crate) mod native {
         l
     }
 
-    /// The view's root layer for viewport `id`, its window's scale and colour space.
+    /// The layer our layers go in for viewport `id` (over egui's surface),
+    /// in egui points, with the scale to render them at (the window's, times
+    /// its zoom) and the window's colour space.
     pub(crate) fn root_of(id: egui::ViewportId) -> Option<(Retained<AnyObject>, f64, Option<Retained<AnyObject>>)> {
+        layer_of(id, false)
+    }
+
+    /// Like [`root_of`], for layers under egui's surface.
+    fn below_of(id: egui::ViewportId) -> Option<(Retained<AnyObject>, f64, Option<Retained<AnyObject>>)> {
+        layer_of(id, true)
+    }
+
+    fn layer_of(id: egui::ViewportId, below: bool) -> Option<(Retained<AnyObject>, f64, Option<Retained<AnyObject>>)> {
         let view = eframe::viewport_ns_view(id)? as *const AnyObject;
         unsafe {
             let view: &AnyObject = view.as_ref()?;
@@ -597,7 +613,128 @@ pub(crate) mod native {
                 Some(w) => msg_send![&**w, colorSpace],
                 None => None,
             };
-            Some((layer?, scale, space))
+            let layer = layer?;
+            if !crate::kit::zoom::zooms(id) {
+                return Some((layer, scale, space));
+            }
+            let z = crate::kit::zoom::of(id) as f64;
+            Some((zoom_holder(id, &layer, z, below), scale * z, space))
+        }
+    }
+
+    /// A zoomed window (the panel, the app window) is larger in native
+    /// points than in egui's: our layers sit in a holder scaled by the zoom,
+    /// so they are placed in egui points as at 100 %. One over egui's
+    /// surface, one under it (the underlay).
+    struct Holder {
+        viewport: egui::ViewportId,
+        below: bool,
+        root: Retained<AnyObject>,
+        layer: Retained<AnyObject>,
+        /// (zoom, root width, root height) it was last fitted to.
+        fit: (f64, f64, f64),
+    }
+
+    thread_local! {
+        static HOLDERS: RefCell<Vec<Holder>> = const { RefCell::new(Vec::new()) };
+    }
+
+    fn zoom_holder(id: egui::ViewportId, root: &Retained<AnyObject>, z: f64, below: bool) -> Retained<AnyObject> {
+        HOLDERS.with(|all| {
+            let mut all = all.borrow_mut();
+            // a window made again has a new root: its old holder went with it
+            all.retain(|h| h.viewport != id || std::ptr::eq(Retained::as_ptr(&h.root), Retained::as_ptr(root)));
+            let at = match all.iter().position(|h| h.viewport == id && h.below == below) {
+                Some(i) => i,
+                None => unsafe {
+                    let layer: Retained<AnyObject> = msg_send![class!(CALayer), layer];
+                    let name = if below { "cmdmeow-zoom-below" } else { "cmdmeow-zoom" };
+                    let _: () = msg_send![class!(CATransaction), begin];
+                    let _: () = msg_send![class!(CATransaction), setDisableActions: true];
+                    let _: () = msg_send![&*layer, setName: &*NSString::from_str(name)];
+                    let _: () = msg_send![&*layer, setAnchorPoint: NSPoint::new(0.0, 0.0)];
+                    let _: () = msg_send![&*layer, setPosition: NSPoint::new(0.0, 0.0)];
+                    if below {
+                        // the lowest layer: under egui's Metal layer
+                        let _: () = msg_send![&**root, insertSublayer: &*layer, atIndex: 0u32];
+                    } else {
+                        let _: () = msg_send![&**root, addSublayer: &*layer];
+                    }
+                    let _: () = msg_send![class!(CATransaction), commit];
+                    all.push(Holder { viewport: id, below, root: root.clone(), layer, fit: (0.0, 0.0, 0.0) });
+                    all.len() - 1
+                },
+            };
+            let h = &mut all[at];
+            unsafe {
+                let bounds: NSRect = msg_send![&**root, bounds];
+                let fit = (z, bounds.size.width, bounds.size.height);
+                if h.fit != fit {
+                    h.fit = fit;
+                    let _: () = msg_send![class!(CATransaction), begin];
+                    let _: () = msg_send![class!(CATransaction), setDisableActions: true];
+                    let _: () = msg_send![&*h.layer, setBounds: NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(fit.1 / z, fit.2 / z))];
+                    let _: () = msg_send![&*h.layer, setAffineTransform: Affine { a: z, b: 0.0, c: 0.0, d: z, tx: 0.0, ty: 0.0 }];
+                    // at 100 % it follows a live resize by itself (a scaled
+                    // layer is refitted on the window's next pass instead)
+                    const W_SIZABLE: u32 = 1 << 1;
+                    const H_SIZABLE: u32 = 1 << 4;
+                    let _: () = msg_send![&*h.layer, setAutoresizingMask: if z == 1.0 { W_SIZABLE | H_SIZABLE } else { 0u32 }];
+                    let _: () = msg_send![class!(CATransaction), commit];
+                }
+            }
+            h.layer.clone()
+        })
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Affine {
+        a: f64,
+        b: f64,
+        c: f64,
+        d: f64,
+        tx: f64,
+        ty: f64,
+    }
+
+    const F64: objc2::Encoding = <f64 as objc2::Encode>::ENCODING;
+
+    unsafe impl objc2::Encode for Affine {
+        const ENCODING: objc2::Encoding = objc2::Encoding::Struct("CGAffineTransform", &[F64, F64, F64, F64, F64, F64]);
+    }
+
+    /// Viewport `id`'s zoom changed: refit its holders and render what's in
+    /// them at the new scale (sharp, not stretched).
+    pub fn rezoom(id: egui::ViewportId) {
+        for below in [false, true] {
+            let Some((holder, scale, _)) = layer_of(id, below) else { return };
+            if !crate::kit::zoom::zooms(id) {
+                return;
+            }
+            unsafe {
+                let _: () = msg_send![class!(CATransaction), begin];
+                let _: () = msg_send![class!(CATransaction), setDisableActions: true];
+                set_scale_deep(&holder, scale);
+                let _: () = msg_send![class!(CATransaction), commit];
+            }
+        }
+    }
+
+    unsafe fn set_scale_deep(layer: &AnyObject, scale: f64) {
+        unsafe {
+            let _: () = msg_send![layer, setContentsScale: scale];
+            let mask: Option<Retained<AnyObject>> = msg_send![layer, mask];
+            if let Some(m) = mask {
+                set_scale_deep(&m, scale);
+            }
+            let subs: Option<Retained<AnyObject>> = msg_send![layer, sublayers];
+            let Some(subs) = subs else { return };
+            let n: usize = msg_send![&*subs, count];
+            for i in 0..n {
+                let l: Retained<AnyObject> = msg_send![&*subs, objectAtIndex: i];
+                set_scale_deep(&l, scale);
+            }
         }
     }
 
@@ -1278,7 +1415,7 @@ pub(crate) mod native {
     /// blur behind it. `look_key` changes with the theme; the layers are
     /// rebuilt for a new look, scale (another display) or colour space.
     pub fn underlay(id: egui::ViewportId, look: &CoverLook, look_key: u64) -> bool {
-        let Some((root, scale, space)) = root_of(id) else { return false };
+        let Some((root, scale, space)) = below_of(id) else { return false };
         let space_ptr = space.as_deref().map_or(std::ptr::null(), |s| s as *const AnyObject);
         let built = (look_key, scale.to_bits(), space_ptr);
         unsafe {
@@ -1407,6 +1544,7 @@ mod native {
         false
     }
     pub fn remove_underlay(_id: egui::ViewportId) {}
+    pub fn rezoom(_id: egui::ViewportId) {}
 }
 
 #[cfg(test)]

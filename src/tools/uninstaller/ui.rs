@@ -1286,7 +1286,7 @@ pub fn windows(u: &mut Uninstaller, ctx: &egui::Context, cx: &mut Cx) {
 }
 
 fn screen(ctx: &egui::Context) -> Vec2 {
-    ctx.input(|i| i.viewport().monitor_size).filter(|s| s.x > 100.0).unwrap_or(Vec2::new(1512.0, 982.0))
+    crate::kit::zoom::native_screen(ctx).unwrap_or(Vec2::new(1512.0, 982.0))
 }
 
 /// The drop target that appears while an app is dragged, and the confirm

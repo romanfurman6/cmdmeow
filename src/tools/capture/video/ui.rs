@@ -25,7 +25,7 @@ fn TRIM() -> Color32 {
 pub fn show(c: &mut Capture, ctx: &egui::Context) {
     let Some(mut v) = c.video.take() else { return };
     v.tick();
-    let screen = ctx.input(|i| i.viewport().monitor_size).unwrap_or(Vec2::new(1440.0, 900.0));
+    let screen = crate::kit::zoom::native_screen(ctx).unwrap_or(Vec2::new(1440.0, 900.0));
     let size = Vec2::new(1280.0f32.min(screen.x * 0.92), 800.0f32.min(screen.y * 0.9));
     let pos = Pos2::new((screen.x - size.x) / 2.0, ((screen.y - size.y) / 2.0).max(30.0));
     let first = !v.opened;

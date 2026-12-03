@@ -14,7 +14,7 @@ mod mac {
     use std::cell::RefCell;
 
     thread_local! {
-        static GLASS: RefCell<Vec<(isize, Retained<NSView>)>> = const { RefCell::new(Vec::new()) };
+        static GLASS: RefCell<Vec<(isize, Retained<NSView>, f64)>> = const { RefCell::new(Vec::new()) };
         static LIGHT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
 
@@ -38,7 +38,7 @@ mod mac {
         let app = NSApplication::sharedApplication(mtm);
         for w in app.windows().iter() {
             let num = w.windowNumber();
-            if GLASS.with(|g| g.borrow().iter().any(|(n, _)| *n == num)) {
+            if GLASS.with(|g| g.borrow().iter().any(|(n, _, _)| *n == num)) {
                 w.setAppearance(Some(&ap));
             }
         }
@@ -57,7 +57,7 @@ mod mac {
                 continue;
             }
             let num = w.windowNumber();
-            let known = GLASS.with(|g| g.borrow().iter().any(|(n, _)| *n == num));
+            let known = GLASS.with(|g| g.borrow().iter().any(|(n, _, _)| *n == num));
             if known {
                 continue;
             }
@@ -86,15 +86,47 @@ mod mac {
             e.setState(NSVisualEffectState::Active);
             // rounded through a stretchable mask image: rounding the view's
             // own layer turns the blur off
-            if let Some(mask) = rounded_mask(corner_radius) {
+            // in native points: a zoomed window's corners are larger
+            if let Some(mask) = rounded_mask(corner_radius * window_zoom(&content)) {
                 e.setMaskImage(Some(&mask));
             }
             let view: Retained<NSView> = Retained::into_super(e);
             view.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
             superview.addSubview_positioned_relativeTo(&view, NSWindowOrderingMode::Below, Some(&content));
             w.invalidateShadow();
-            GLASS.with(|g| g.borrow_mut().push((num, view)));
+            GLASS.with(|g| g.borrow_mut().push((num, view, corner_radius)));
         }
+    }
+
+    /// The zoom of the window whose content view is `content` (the panel and
+    /// the app window zoom, see kit::zoom).
+    fn window_zoom(content: &NSView) -> f64 {
+        let ptr = content as *const NSView as *mut std::ffi::c_void;
+        [egui::ViewportId::ROOT, crate::kit::zoom::app_id()]
+            .into_iter()
+            .find(|id| eframe::viewport_ns_view(*id) == Some(ptr))
+            .map_or(1.0, |id| crate::kit::zoom::of(id) as f64)
+    }
+
+    /// Viewport `id`'s zoom changed to `z`: its blur's corners follow.
+    pub fn zoom_glass(id: egui::ViewportId, z: f64) {
+        let Some(view) = eframe::viewport_ns_view(id) else { return };
+        let Some(view) = (unsafe { (view as *const NSView).as_ref() }) else { return };
+        let w: Option<Retained<objc2_app_kit::NSWindow>> = unsafe { objc2::msg_send![view, window] };
+        let Some(w) = w else { return };
+        let num = w.windowNumber();
+        GLASS.with(|g| {
+            for (n, glass, r) in g.borrow().iter() {
+                if *n != num {
+                    continue;
+                }
+                // the glass view is the NSVisualEffectView apply_glass made
+                if let Some(mask) = rounded_mask(*r * z) {
+                    let _: () = unsafe { objc2::msg_send![&**glass, setMaskImage: &*mask] };
+                }
+                w.invalidateShadow();
+            }
+        });
     }
 
     /// A white rounded square, 2x, that stretches between its corners: the
@@ -835,6 +867,7 @@ pub fn set_show_in_menu_bar_for(on: bool, notch: bool) {
 #[cfg(not(target_os = "macos"))]
 mod other {
     pub fn apply_glass(_r: f64) {}
+    pub fn zoom_glass(_id: egui::ViewportId, _z: f64) {}
     pub fn system_light() -> bool {
         false
     }

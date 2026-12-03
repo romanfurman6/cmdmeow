@@ -976,7 +976,7 @@ pub fn hud(c: &mut Clipboard, ctx: &egui::Context) {
         return;
     }
     let msg = msg.clone();
-    let screen = ctx.input(|i| i.viewport().monitor_size).filter(|s| s.x > 100.0).unwrap_or(Vec2::new(1512.0, 982.0));
+    let screen = crate::kit::zoom::native_screen(ctx).unwrap_or(Vec2::new(1512.0, 982.0));
     let w = (msg.chars().count() as f32 * 7.4 + 56.0).clamp(160.0, 560.0);
     let size = Vec2::new(w, 40.0);
     let pos = Pos2::new((screen.x - size.x) / 2.0, 44.0);
