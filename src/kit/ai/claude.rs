@@ -280,7 +280,7 @@ fn fetch_cli(s: &Shared, dir: Option<&std::path::Path>) {
     g.source = "CLI";
     match usage {
         Ok(o) => {
-            let v: Value = serde_json::from_slice(&o.stdout).unwrap_or(Value::Null);
+            let v = cc::print_result(&o.stdout);
             let text = v["result"].as_str().unwrap_or("").to_string();
             let (limits, contrib, note) = parse_usage(&text);
             if limits.is_empty() {

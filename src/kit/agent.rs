@@ -88,15 +88,23 @@ impl Agent {
                 cmd.args(["exec", "--skip-git-repo-check", "--sandbox", "read-only", "--color", "never", "--output-last-message"]).arg(&last).arg(&both);
             }
         }
-        let out = run(cmd, cancel)?;
+        let out = run(cmd, cancel).inspect_err(|e| eprintln!("[ai] {} ask: {e}", self.id()))?;
         if !out.status.success() {
             let err = String::from_utf8_lossy(&out.stderr).trim().lines().last().unwrap_or("").to_string();
+            eprintln!("[ai] {} ask: exit {:?}, stderr: {err}, stdout: {}", self.id(), out.status.code(), head(&out.stdout));
             return Err(err);
         }
         Ok(match self {
             Agent::Claude => {
-                let v = serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap_or_default();
-                let text = v["result"].as_str().unwrap_or_default().to_string();
+                let v = claude_code::print_result(&out.stdout);
+                let text = v["result"].as_str().unwrap_or_default().trim().to_string();
+                // signed out, out of credits, model not allowed: say what Claude said
+                if v["is_error"] == true || text.is_empty() {
+                    eprintln!("[ai] claude ask: no answer ({}), stdout: {}", v["subtype"].as_str().unwrap_or("-"), head(&out.stdout));
+                }
+                if v["is_error"] == true {
+                    return Err(if text.is_empty() { format!("{} failed", self.name()) } else { text });
+                }
                 (text, Usage::from_claude(&v))
             }
             Agent::Codex => {
@@ -142,6 +150,11 @@ impl Usage {
     pub fn tokens(&self) -> u64 {
         self.input + self.output
     }
+}
+
+/// The start of a CLI's output, for the log.
+fn head(b: &[u8]) -> String {
+    String::from_utf8_lossy(b).chars().take(300).collect::<String>().replace('\n', " ")
 }
 
 /// Run `cmd` to the end, or kill it as soon as `cancel` is set.

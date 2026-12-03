@@ -162,6 +162,18 @@ pub fn claude_cmd(bin: &Path) -> Command {
     c
 }
 
+/// The answer of `claude -p --output-format json`: one result object, or,
+/// when `verbose` is on (the person's Claude Code settings or a flag), the
+/// `"type":"result"` entry of the array of every message it prints then.
+/// Null when the output isn't JSON.
+pub fn print_result(stdout: &[u8]) -> serde_json::Value {
+    let v: serde_json::Value = serde_json::from_slice(stdout).unwrap_or_default();
+    match v {
+        serde_json::Value::Array(all) => all.into_iter().rev().find(|e| e["type"] == "result").unwrap_or_default(),
+        v => v,
+    }
+}
+
 pub fn projects_dir() -> PathBuf {
     dirs::home_dir().unwrap_or_default().join(".claude/projects")
 }
@@ -290,6 +302,17 @@ pub fn first_cwd(p: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn print_result_reads_plain_and_verbose_output() {
+        let plain = br#"{"type":"result","result":"{}","usage":{"output_tokens":3}}"#;
+        assert_eq!(print_result(plain)["result"], "{}");
+        // `verbose: true` in ~/.claude/settings.json: every message, result last
+        let verbose = br#"[{"type":"system","subtype":"init"},{"type":"assistant","message":{}},{"type":"result","result":"ok","is_error":false}]"#;
+        assert_eq!(print_result(verbose)["result"], "ok");
+        assert!(print_result(b"[]").is_null());
+        assert!(print_result(b"not json").is_null());
+    }
 
     #[test]
     fn log_dirs_add_xdg_folder_only_when_present() {

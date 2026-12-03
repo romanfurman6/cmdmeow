@@ -260,10 +260,16 @@ impl Check {
                             g.recs = recs;
                             g.phase = Phase::Done;
                         }
-                        None => g.phase = Phase::Failed(format!("{} gave no answer", agent.name())),
+                        None => {
+                            eprintln!("[aicheck] {tool}: {} answer unreadable: {}", agent.id(), text.chars().take(300).collect::<String>().replace('\n', " "));
+                            g.phase = Phase::Failed(format!("{} gave no answer", agent.name()));
+                        }
                     }
                 }
-                Err(e) => g.phase = Phase::Failed(if e.is_empty() { format!("{} failed", agent.name()) } else { e }),
+                Err(e) => {
+                    eprintln!("[aicheck] {tool}: {} failed: {e}", agent.id());
+                    g.phase = Phase::Failed(if e.is_empty() { format!("{} failed", agent.name()) } else { e });
+                }
             }
             drop(g);
             ctx.request_repaint();
