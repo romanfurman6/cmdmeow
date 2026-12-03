@@ -95,8 +95,12 @@ impl Agent {
         }
         Ok(match self {
             Agent::Claude => {
-                let v = serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap_or_default();
-                let text = v["result"].as_str().unwrap_or_default().to_string();
+                let v = claude_code::print_result(&out.stdout);
+                let text = v["result"].as_str().unwrap_or_default().trim().to_string();
+                // signed out, out of credits, model not allowed: say what Claude said
+                if v["is_error"] == true {
+                    return Err(if text.is_empty() { format!("{} failed", self.name()) } else { text });
+                }
                 (text, Usage::from_claude(&v))
             }
             Agent::Codex => {
