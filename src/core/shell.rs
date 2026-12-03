@@ -181,6 +181,17 @@ pub struct App {
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, opts: Options) -> Self {
         install_fonts(&cc.egui_ctx);
+        // no egui zoom: ⌘+ / ⌘− scaled the UI but not the windows (the app
+        // window kept its pixel size, so the layout got fewer points than
+        // its minimum and overlapped) nor the Core Animation layers, the
+        // capture overlays and the notch, which work in native points. The
+        // zoom was also saved with egui's memory, so one ⌘+ stayed broken
+        // after a relaunch: reset it here for anyone who already pressed it.
+        // (The capture editor keeps ⌘+ / ⌘− for its own picture zoom.)
+        cc.egui_ctx.options_mut(|o| {
+            o.zoom_with_keyboard = false;
+            o.zoom_factor = 1.0;
+        });
         {
             let ctx = cc.egui_ctx.clone();
             crate::kit::native::watch_theme(move || {
