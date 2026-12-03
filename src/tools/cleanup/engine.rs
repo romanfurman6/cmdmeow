@@ -120,6 +120,9 @@ pub enum Action {
     Parts(Vec<PathBuf>),
 }
 
+/// One thing a scan found. The results list notices a change by the
+/// fields' values and the strings' buffers (`page::items_hash`): give a
+/// string a new value, don't edit it in place.
 #[derive(Clone, Debug)]
 pub struct Item {
     pub group: Group,
