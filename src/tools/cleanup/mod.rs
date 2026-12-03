@@ -58,7 +58,7 @@ pub struct Cleanup {
     /// The results list as last built (rebuilt only when it changes).
     pub(crate) list_cache: Option<page::ListCache>,
     /// The group rail's rows, by what they were built from.
-    pub(crate) rail_cache: Option<((u64, bool, Vec<(Group, u64)>, [egui::Color32; 2]), Vec<page::RailRow>, Vec<(Group, u64)>)>,
+    pub(crate) rail_cache: Option<page::RailCache>,
 }
 
 impl Cleanup {

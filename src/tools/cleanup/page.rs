@@ -572,6 +572,9 @@ fn bundle_for_key(items: &[Item], key: &str) -> Vec<usize> {
 /// A rail row: group, tool ("" for the group itself), title, size,
 /// questions, color.
 pub(crate) type RailRow = (Option<Group>, &'static str, &'static str, u64, usize, Color32);
+/// The rail as last built: what it was built from (items, AI Tools picked,
+/// groups cleaned, theme colors), its rows, and the groups cleaned.
+pub(crate) type RailCache = ((u64, bool, Vec<(Group, u64)>, [Color32; 2]), Vec<RailRow>, Vec<(Group, u64)>);
 
 /// The rail's rows, and the groups cleaned since the scan.
 fn rail_rows(app: &App) -> (Vec<RailRow>, Vec<(Group, u64)>) {
@@ -1144,16 +1147,16 @@ fn result_list(app: &mut App, ui: &mut Ui, area: Rect, fp: u64) {
                     link(ui, Pos2::new(rr.right(), lab.center().y), Align2::RIGHT_CENTER, if all_on { ts!("cleanup.none") } else { ts!("cleanup.select_all") }, 12.0).clicked().then(|| Act::Select(safe.clone(), !all_on, false))
                 }
                 Line::Gap(_) => None,
-                Line::Entry(Sec::Ask, e) => ask_row(app, ui, rr, &items, &es[0][e], answers[e].as_ref(), agent, running, open.contains(&fold_key(Sec::Ask, &es[0][e]))),
-                Line::Member(Sec::Ask, e, m) => ask_member(app, ui, rr, &items, es[0][e].idx[m], agent),
-                Line::Entry(sec, e) => list_row(ui, rr, &items, sec, &es[sec_i(sec)][e], row_tip(&es[sec_i(sec)][e]).as_ref(), agent, open.contains(&fold_key(sec, &es[sec_i(sec)][e])), app.ai.hovered.as_deref()),
-                Line::Member(sec, e, m) => list_member(ui, rr, &items, sec, es[sec_i(sec)][e].idx[m]),
+                Line::Entry(Sec::Ask, e) => ask_row(app, ui, rr, items, &es[0][e], answers[e].as_ref(), agent, running, open.contains(&fold_key(Sec::Ask, &es[0][e]))),
+                Line::Member(Sec::Ask, e, m) => ask_member(app, ui, rr, items, es[0][e].idx[m], agent),
+                Line::Entry(sec, e) => list_row(ui, rr, items, sec, &es[sec_i(sec)][e], row_tip(&es[sec_i(sec)][e]).as_ref(), agent, open.contains(&fold_key(sec, &es[sec_i(sec)][e])), app.ai.hovered.as_deref()),
+                Line::Member(sec, e, m) => list_member(ui, rr, items, sec, es[sec_i(sec)][e].idx[m]),
                 Line::KeptHead => {
-                    let last: Vec<usize> = last_kept(&ctx, &items);
+                    let last: Vec<usize> = last_kept(&ctx, items);
                     kept_head(ui, rr, kept.len(), kept.iter().map(|&i| items[i].bytes).sum(), kept_open, &last)
                 }
                 Line::Tip(t) => tip_row(ui, rr, &tips[t]).map(Act::Tip),
-                Line::Question => question(app, ui, rr, &items, &es[0][0], answers[0].as_ref(), agent),
+                Line::Question => question(app, ui, rr, items, &es[0][0], answers[0].as_ref(), agent),
                 Line::Peek(n) => {
                     peek(&p, rr, n);
                     None
@@ -2680,7 +2683,7 @@ mod bench {
         *app.clean.lock_ok() = big_state(30);
         let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1180.0, 760.0));
         let r = Rect::from_min_size(Pos2::new(220.0, 0.0), Vec2::new(960.0, 760.0));
-        let mut pass = |app: &mut App| {
+        let pass = |app: &mut App| {
             let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| page(app, ui, r, &mut Cx::new()));
             out.textures_delta.clear();
             app.list_cache.as_ref().map(|c| c.model.clone()).expect("results list built")
@@ -2701,6 +2704,15 @@ mod bench {
         app.clean.lock_ok().items.pop();
         let d = pass(&mut app);
         assert_eq!(d.items.len(), c.items.len() - 1, "a removed item leaves the list");
+        // "Show all" lists every question instead of one
+        ctx.data_mut(|x| x.insert_temp(egui::Id::unique("cleanup-asks-all"), true));
+        let e = pass(&mut app);
+        assert!(d.one && !e.one);
+        // another group: only its items
+        app.clean_group = Some(Group::Developer);
+        let f = pass(&mut app);
+        assert!(f.safe.iter().chain(&f.asks).all(|&i| f.items[i].group == Group::Developer));
+        assert!(f.safe.len() < e.safe.len());
     }
 
     /// Per-pass time of the results page with a big scan, scrolling.
