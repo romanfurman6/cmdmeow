@@ -146,6 +146,11 @@ pub struct App {
     /// previous app and the new window opened behind it.
     panel_hide_after_open: Option<Instant>,
     pending_shape: bool,
+    /// The zoom changed last pass: place the panel again this pass, once
+    /// its input is in the new points.
+    zoom_reshape: bool,
+    /// ⌘+ / ⌘− / ⌘0 pressed in the app window, for the next pass.
+    zoom_ask: Option<crate::kit::zoom::Ask>,
     /// The theme the panel was last painted in. A hidden window keeps its
     /// last frame, so after a theme switch it is painted once while still
     /// hidden; otherwise opening it showed the old theme for a frame.
@@ -181,6 +186,23 @@ pub struct App {
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, opts: Options) -> Self {
         install_fonts(&cc.egui_ctx);
+        // no egui zoom: ⌘+ / ⌘− scaled the UI but not the windows (the app
+        // window kept its pixel size, so the layout got fewer points than
+        // its minimum and overlapped) nor the Core Animation layers, the
+        // capture overlays and the notch, which work in native points. The
+        // zoom was also saved with egui's memory, so one ⌘+ stayed broken
+        // after a relaunch: reset it here for anyone who already pressed it.
+        // ⌘+ / ⌘− zoom the panel and the app window instead (kit::zoom,
+        // follow_zoom). The capture editor keeps them for its picture zoom.
+        cc.egui_ctx.options_mut(|o| {
+            o.zoom_with_keyboard = false;
+            o.zoom_factor = 1.0;
+        });
+        if opts.screenshot.is_none() {
+            crate::kit::zoom::load(cc.storage);
+        } else if let Some(z) = shot_zoom() {
+            crate::kit::zoom::choose(z);
+        }
         {
             let ctx = cc.egui_ctx.clone();
             crate::kit::native::watch_theme(move || {
@@ -328,6 +350,8 @@ impl App {
             dock_off_at: None,
             panel_hide_after_open: None,
             pending_shape: true,
+            zoom_reshape: false,
+            zoom_ask: None,
             panel_theme: None,
             panel_paint_asked: false,
             screenshot: opts.screenshot,
@@ -765,8 +789,11 @@ impl App {
         #[cfg(not(target_os = "macos"))]
         let place = crate::kit::native::menu_icon_place(std::ptr::null_mut());
         let Some(place) = place else { return false };
-        self.anchor = Some(Pos2::new(place.icon.center().x, place.icon.max.y));
-        self.menu_screen = Some(place.visible);
+        // native points: the panel's own points are those over its zoom
+        let z = crate::kit::zoom::of(egui::ViewportId::ROOT);
+        let (icon, visible) = (scale_rect(place.icon, 1.0 / z), scale_rect(place.visible, 1.0 / z));
+        self.anchor = Some(Pos2::new(icon.center().x, icon.max.y));
+        self.menu_screen = Some(visible);
         true
     }
 
@@ -857,6 +884,95 @@ impl App {
                 crate::kit::native::set_dock_icon(true);
             }
         }
+    }
+
+    /// ⌘+ / ⌘− / ⌘0 (the panel's here; the app window takes its own in
+    /// its pass), then the panel and the app window follow the chosen step.
+    /// Each keeps its size in points, so it grows or shrinks on screen.
+    fn follow_zoom(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        use crate::kit::zoom;
+        if (self.screenshot.is_some() || self.demo) && shot_zoom().is_none() {
+            return;
+        }
+        let panel_ask = if self.mode == Mode::Panel && self.visible { zoom::take_keys(ctx) } else { None };
+        if let Some(ask) = panel_ask.or(self.zoom_ask.take()) {
+            self.ask_zoom(ctx, ask, frame);
+        }
+        // the largest step the screen fits (a smaller display than the one
+        // the step was picked on)
+        let screen = ctx.input(|i| i.viewport().monitor_size).filter(|s| s.x > 100.0).map(|s| s * zoom::of(egui::ViewportId::ROOT));
+        let target = match screen {
+            Some(s) => zoom::chosen().min(zoom::max_fitting(Self::min_app_size(), s)),
+            None => zoom::applied(),
+        };
+        // the app window, read before its zoom changes: it keeps these points
+        let app_info = ctx.input(|i| i.raw.viewports.get(&zoom::app_id()).cloned());
+        if eframe::set_viewport_zoom(egui::ViewportId::ROOT, target).is_some() || target != zoom::applied() {
+            zoom::set_applied(target);
+            crate::kit::native::zoom_glass(egui::ViewportId::ROOT, target as f64);
+            crate::kit::spin::rezoom(egui::ViewportId::ROOT);
+            // the same points, so a larger window; placed again next pass,
+            // once the panel's input is in the new points
+            ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, ViewportCommand::InnerSize(self.window_size(ctx)));
+            self.zoom_reshape = self.mode == Mode::Panel;
+            ctx.request_repaint();
+        }
+        // also a fresh app window (made at 100 %): it gets the zoom the
+        // first pass it's there
+        // (not before it has a size: without one it couldn't be given its
+        // points back, and would show the layout squeezed)
+        if let Some(info) = app_info.as_ref().filter(|v| v.inner_rect.is_some()) {
+            if let Some(was) = eframe::set_viewport_zoom(zoom::app_id(), target) {
+                crate::kit::native::zoom_glass(zoom::app_id(), target as f64);
+                crate::kit::spin::rezoom(zoom::app_id());
+                Self::resize_app_for_zoom(ctx, info, was, target);
+                ctx.request_repaint();
+            }
+        }
+    }
+
+    /// The step after `ask`, at most what the screen fits; saved.
+    fn ask_zoom(&mut self, ctx: &egui::Context, ask: crate::kit::zoom::Ask, frame: &mut eframe::Frame) {
+        use crate::kit::zoom;
+        let screen = ctx.input(|i| i.viewport().monitor_size).filter(|s| s.x > 100.0).map(|s| s * zoom::of(egui::ViewportId::ROOT));
+        let max = screen.map_or(zoom::STEPS[zoom::STEPS.len() - 1], |s| zoom::max_fitting(Self::min_app_size(), s));
+        zoom::choose(zoom::next(zoom::applied(), ask, max));
+        if let Some(s) = frame.storage_mut() {
+            zoom::save(s);
+        }
+        ctx.request_repaint_of(egui::ViewportId::ROOT);
+    }
+
+    /// The app window at its narrowest and shortest, in points.
+    fn min_app_size() -> Vec2 {
+        Vec2::new(Self::min_app_width(), APP_MIN_HEIGHT)
+    }
+
+    /// The app window's zoom went from `was` to `z`: give it back the points
+    /// it had (a fresh window: the ones it was made with), as far as the
+    /// screen fits, and keep it on screen. `info` is from before the change.
+    fn resize_app_for_zoom(ctx: &egui::Context, info: &egui::ViewportInfo, was: f32, z: f32) {
+        let id = crate::kit::zoom::app_id();
+        let Some(inner) = info.inner_rect else { return };
+        let min = Self::min_app_size();
+        let mut size = inner.size().max(min);
+        // native points from here on (the window's points times its zoom)
+        if let Some(screen) = info.monitor_size.filter(|s| s.x > 100.0).map(|s| s * was) {
+            size = size.min((screen - Vec2::new(0.0, 60.0)) / z).max(min);
+            // the window grows to the right and down: keep it on its display
+            // (positions are on the main display's space; one on another
+            // display is left where it is)
+            if let Some(outer) = info.outer_rect {
+                let at = outer.min.to_vec2() * was;
+                let keep = |a: f32, len: f32, end: f32| if a >= 0.0 && a < end && a + len > end { (end - len).max(0.0) } else { a };
+                let moved = Vec2::new(keep(at.x, size.x * z, screen.x), keep(at.y, size.y * z, screen.y));
+                if moved != at {
+                    ctx.send_viewport_cmd_to(id, ViewportCommand::OuterPosition((moved / z).to_pos2()));
+                }
+            }
+        }
+        ctx.send_viewport_cmd_to(id, ViewportCommand::MinInnerSize(min));
+        ctx.send_viewport_cmd_to(id, ViewportCommand::InnerSize(size));
     }
 
     pub fn show(&mut self, ctx: &egui::Context) {
@@ -1215,11 +1331,16 @@ impl eframe::App for App {
         self.light_icon();
         self.find_tray_anchor(ctx);
         self.update_tray_title();
+        if std::mem::take(&mut self.zoom_reshape) && self.mode == Mode::Panel {
+            self.read_menu_icon();
+            self.pending_shape = true;
+        }
         if self.pending_shape {
             self.pending_shape = false;
             self.reshape(ctx);
         }
         self.keep_panel_in_place(ctx);
+        self.follow_zoom(ctx, frame);
         // closing the window keeps the app in the menu bar
         if ctx.input(|i| i.viewport().close_requested()) && self.screenshot.is_none() && !QUIT.load(std::sync::atomic::Ordering::SeqCst) {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
@@ -1485,6 +1606,19 @@ fn kick_first_frames(ctx: &egui::Context) {
     }
 }
 
+/// CMDMEOW_SHOT_ZOOM=<1.1|1.2>: screenshots at that zoom (kit::zoom).
+fn shot_zoom() -> Option<f32> {
+    std::env::var("CMDMEOW_SHOT_ZOOM").ok().and_then(|v| v.parse().ok())
+}
+
+/// The app window's shortest, in points.
+const APP_MIN_HEIGHT: f32 = 640.0;
+
+/// `r` with its corners times `k` (native points ↔ a zoomed window's points).
+fn scale_rect(r: Rect, k: f32) -> Rect {
+    Rect::from_min_max((r.min.to_vec2() * k).to_pos2(), (r.max.to_vec2() * k).to_pos2())
+}
+
 pub static QUIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 impl App {
@@ -1507,7 +1641,7 @@ impl App {
             .with_title("Cmd+Meow")
             .with_inner_size([m::APP_WIDTH, m::APP_HEIGHT])
             // Settings › Widgets sets the narrowest the window can go
-            .with_min_inner_size([Self::min_app_width(), 640.0])
+            .with_min_inner_size([Self::min_app_width(), APP_MIN_HEIGHT])
             .with_transparent(true)
             .with_fullsize_content_view(true)
             .with_titlebar_shown(false)
@@ -1552,6 +1686,11 @@ impl App {
                 }
             }
             app_focused = vctx.input(|i| i.viewport().focused) == Some(true);
+            // ⌘+ / ⌘− / ⌘0: the shell zooms both windows next pass
+            if let Some(ask) = crate::kit::zoom::take_keys(&vctx) {
+                self.zoom_ask = Some(ask);
+                vctx.request_repaint_of(egui::ViewportId::ROOT);
+            }
             if crate::kit::fs::is_dev() {
                 // the window leaving the front looks like it closed: say when
                 static WAS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

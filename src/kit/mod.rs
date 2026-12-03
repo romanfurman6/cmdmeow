@@ -53,6 +53,7 @@ pub mod update;
 pub mod url_scheme;
 pub mod vault;
 pub mod viewport;
+pub mod zoom;
 pub mod whisper;
 
 /// Threads for a heavy model run (speech to text): every core but two, so

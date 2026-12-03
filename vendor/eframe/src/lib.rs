@@ -232,6 +232,26 @@ pub fn viewport_ns_view(id: egui::ViewportId) -> Option<*mut core::ffi::c_void> 
     }
 }
 
+/// Cmd+Meow patch: zoom viewport `id`'s window by `zoom` (1 = none), on
+/// top of its display's scale, while the window exists (see
+/// `egui_winit::set_window_zoom`). The zoom it had, when that was another:
+/// the window keeps its pixel size until it is resized for the new zoom.
+#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(feature = "glow", feature = "wgpu_no_default_features"))]
+pub fn set_viewport_zoom(id: egui::ViewportId, zoom: f32) -> Option<f32> {
+    let w = native::winit_integration::WINDOWS.lock().unwrap_or_else(|e| e.into_inner());
+    let win = w.iter().find(|(v, _)| *v == id).and_then(|(_, w)| w.upgrade())?;
+    egui_winit::set_window_zoom(win.id(), zoom)
+}
+
+/// Cmd+Meow patch: viewport `id`'s window zoom (1 when none, or no window).
+#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(feature = "glow", feature = "wgpu_no_default_features"))]
+pub fn viewport_zoom(id: egui::ViewportId) -> f32 {
+    let w = native::winit_integration::WINDOWS.lock().unwrap_or_else(|e| e.into_inner());
+    w.iter().find(|(v, _)| *v == id).and_then(|(_, w)| w.upgrade()).map_or(1.0, |win| egui_winit::window_zoom(win.id()))
+}
+
 /// Cmd+Meow patch: (painted, skipped as unchanged) passes since the last
 /// call, counted over all windows.
 #[cfg(not(target_arch = "wasm32"))]
