@@ -3,7 +3,7 @@
 use crate::kit::agent::Agent;
 use crate::kit::ai::{self, settings, UsageInfo};
 use crate::kit::glass::*;
-use egui::{Align2, Pos2, Rect, Ui, Vec2};
+use egui::{Align2, Color32, Pos2, Rect, Stroke, StrokeKind, Ui, Vec2};
 
 const ROW_H: f32 = sp::SETTINGS_ROW_H;
 const THRESHOLDS: [u8; 3] = [50, 80, 95];
@@ -240,8 +240,14 @@ pub fn list(ui: &mut Ui, body: Rect, demo: bool) -> f32 {
         let cr = Rect::from_min_size(Pos2::new(r0.right() - 16.0 - (THRESHOLDS.len() - k) as f32 * (cw + 6.0) + 6.0, r0.center().y - 13.0), Vec2::new(cw, 26.0));
         let on = set.notify_at.contains(t);
         let resp = ui.interact(cr, ui.scope_id().with(("ai-th", *t)), egui::Sense::click());
-        p.rect_filled(cr, R_SMALL, if on { with_alpha(ACTION(), 0.22) } else { white(15) });
-        p.text(cr.center(), Align2::CENTER_CENTER, format!("{t}%"), font(12.0), if on { ACCENT() } else { TEXT_DIM() });
+        // B8 toggle chip: on = action tint + ACCENT edge, off = edge only
+        p.rect_filled(cr, R_SMALL, if on { with_alpha(ACTION(), 0.22) } else if resp.hovered() { white(ROW_HOVER) } else { Color32::TRANSPARENT });
+        p.rect_stroke(cr, R_SMALL, Stroke::new(1.0, if on { ACCENT() } else { white(26) }), StrokeKind::Inside);
+        let f = if on { bold(12.0) } else { font(12.0) };
+        p.text(cr.center(), Align2::CENTER_CENTER, format!("{t}%"), f, if on { ACCENT() } else { TEXT_DIM() });
+        if resp.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
         if resp.clicked() {
             let t = *t;
             change = Some(Box::new(move |s| {
