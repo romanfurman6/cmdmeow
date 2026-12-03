@@ -2238,6 +2238,8 @@
   "new": {
     "title": "What's new",
     "notch": "Notch",
+    "v024_cleanup": "Results scroll smoothly after a full scan",
+    "v024_settings": "⌘+ and ⌘− zoom the app to 110% or 120% · AI Check works with Claude Code verbose output",
     "v023_claude": "Claude Ultra: weekly limits per model · Red only when you spend fast · All providers skips empty ones",
     "v022_notch": "Widgets in an island under the notch",
     "v022_widgets": "Monitor widget · Half-height Buttons",
