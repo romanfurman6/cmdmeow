@@ -55,6 +55,10 @@ pub struct Cleanup {
     pub(crate) auto_tab: bool,
     pub(crate) auto: auto::Settings,
     pub(crate) auto_run: auto::Runner,
+    /// The results list as last built (rebuilt only when it changes).
+    pub(crate) list_cache: Option<page::ListCache>,
+    /// The group rail's rows, by what they were built from.
+    pub(crate) rail_cache: Option<((u64, bool, Vec<(Group, u64)>, [egui::Color32; 2]), Vec<page::RailRow>, Vec<(Group, u64)>)>,
 }
 
 impl Cleanup {
@@ -88,6 +92,8 @@ impl Cleanup {
             auto_tab: false,
             auto: if env.demo { auto::demo() } else { auto::Settings::load() },
             auto_run: Default::default(),
+            list_cache: None,
+            rail_cache: None,
         }
     }
 }

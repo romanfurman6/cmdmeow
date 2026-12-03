@@ -422,11 +422,13 @@ fn results(app: &mut App, ui: &mut Ui, r: Rect) {
 
     // the groups on the left, what the chosen one found on the right
     let rail = Rect::from_min_size(body.min, Vec2::new(RAIL_W, body.height()));
-    group_rail(app, ui, rail);
+    // what the scan found, as one number: the rail and the list redo their work only when it changes
+    let fp = items_hash(&app.clean.lock_ok().items);
+    group_rail(app, ui, rail, fp);
     // the list runs down to the footer, so rows scroll straight under it;
     // its own last gap keeps the end clear of the footer (result_list)
     let list = Rect::from_min_max(Pos2::new(rail.right() + sp::L, body.top()), Pos2::new(body.right(), r.bottom() - PAGE_FOOTER_H));
-    result_list(app, ui, list);
+    result_list(app, ui, list, fp);
 
     // footer: on a group it cleans only that group (the rest stays ticked)
     let f = page_footer(&p, r, WIN_R);
@@ -569,11 +571,10 @@ fn bundle_for_key(items: &[Item], key: &str) -> Vec<usize> {
 /// The group rail; returns its card.
 /// A rail row: group, tool ("" for the group itself), title, size,
 /// questions, color.
-type RailRow = (Option<Group>, &'static str, &'static str, u64, usize, Color32);
+pub(crate) type RailRow = (Option<Group>, &'static str, &'static str, u64, usize, Color32);
 
-fn group_rail(app: &mut App, ui: &mut Ui, rail: Rect) -> Rect {
-    let ctx = ui.ctx().clone();
-    let p = ui.painter().clone();
+/// The rail's rows, and the groups cleaned since the scan.
+fn rail_rows(app: &App) -> (Vec<RailRow>, Vec<(Group, u64)>) {
     let mut rows: Vec<RailRow> = vec![];
     // groups cleaned since the scan with nothing left in them: a quiet row with a check
     let mut gone: Vec<(Group, u64)> = vec![];
@@ -595,6 +596,26 @@ fn group_rail(app: &mut App, ui: &mut Ui, rail: Rect) -> Rect {
             }
         }
     }
+    (rows, gone)
+}
+
+fn group_rail(app: &mut App, ui: &mut Ui, rail: Rect, fp: u64) -> Rect {
+    let ctx = ui.ctx().clone();
+    let p = ui.painter().clone();
+    let (rows, gone) = {
+        let g = app.clean.lock_ok();
+        // the theme picks the rows' colors
+        let key = (fp, app.clean_group == Some(Group::AiTools), g.cleaned_groups.clone(), [TEXT_DIM(), junk_ramp(0)]);
+        match &app.rail_cache {
+            Some((k, rows, gone)) if *k == key => (rows.clone(), gone.clone()),
+            _ => {
+                drop(g);
+                let (rows, gone) = rail_rows(app);
+                app.rail_cache = Some((key, rows.clone(), gone.clone()));
+                (rows, gone)
+            }
+        }
+    };
     if !rows.iter().any(|t| t.0 == app.clean_group && t.1 == app.clean_tool) {
         if !rows.iter().any(|t| t.0 == app.clean_group) {
             app.clean_group = None;
@@ -842,13 +863,104 @@ fn tip_job(agent: &str, t: &aicheck::Rec, w: f32) -> egui::text::LayoutJob {
     job
 }
 
-/// One list of what the chosen group found: the questions, what will go
-/// (Safe), what stays (Kept, folded), then AI Check's other tips.
-fn result_list(app: &mut App, ui: &mut Ui, area: Rect) {
-    let ctx = ui.ctx().clone();
-    let p = ui.painter().clone();
-    let mut items: Vec<Item> = app.clean.lock_ok().items.clone();
+/// The results list as drawn: built only when something it shows changed
+/// (items, scope, folds, AI Check's answers, width), never per frame. A
+/// full scan finds thousands of items; rebuilding all of this on every
+/// frame made scrolling lag.
+pub(crate) struct ListCache {
+    key: ListKey,
+    model: std::sync::Arc<ListModel>,
+}
+
+#[derive(PartialEq)]
+struct ListKey {
+    items: u64,
+    scope: cleanup::Scope,
+    open: Vec<String>,
+    asks_all: bool,
+    asked: Vec<String>,
+    recs: Vec<aicheck::Rec>,
+    tips: Vec<aicheck::Rec>,
+    agent: &'static str,
+    width: f32,
+    height: f32,
+    ppp: f32,
+}
+
+struct ListModel {
+    /// The items as listed (a tool's rows without the tool's name).
+    items: Vec<Item>,
+    asks: Vec<usize>,
+    safe: Vec<usize>,
+    kept: Vec<usize>,
+    es: [Vec<Entry>; 3],
+    open: std::collections::HashSet<String>,
+    one: bool,
+    kept_open: bool,
+    /// AI Check's tips under the list, and all of them.
+    tips: Vec<aicheck::Rec>,
+    all_tips: Vec<aicheck::Rec>,
+    answers: Vec<Option<aicheck::Rec>>,
+    lines: Vec<Line>,
+    hs: Vec<f32>,
+    w: f32,
+    total: f32,
+    /// Questions answered on the question card ("4 of 31").
+    asked_done: usize,
+}
+
+/// What of the items the list shows, as one number: changes with any of
+/// it. Runs every frame, so it hashes no text: a string that changes is a
+/// new one (its buffer and length), and answers change the verdicts too.
+pub(crate) fn items_hash(items: &[Item]) -> u64 {
+    let mut h: u64 = items.len() as u64;
+    let mut mix = |v: u64| h = (h.rotate_left(5) ^ v).wrapping_mul(0x517c_c1b7_2722_0a95);
+    for it in items {
+        let path = it.path.as_os_str().as_encoded_bytes();
+        let texts = [it.title.as_str(), it.reason.as_str(), it.rule_reason.as_str(), it.kind, it.tool];
+        let mut v = path.as_ptr() as u64 ^ (path.len() as u64).rotate_left(48);
+        for (k, s) in texts.iter().enumerate() {
+            v ^= (s.as_ptr() as u64 ^ (s.len() as u64).rotate_left(48)).rotate_left(7 * (k as u32 + 1));
+        }
+        mix(v);
+        mix(it.bytes);
+        let flags = [it.group as u8, it.verdict as u8, it.rule_verdict as u8, it.by as u8, it.selected as u8, it.hard_keep as u8, it.permanent as u8, it.app_running as u8];
+        mix(u64::from_le_bytes(flags));
+    }
+    h
+}
+
+fn list_model(app: &mut App, ctx: &egui::Context, p: &egui::Painter, area: Rect, agent: &'static str, fp: u64) -> std::sync::Arc<ListModel> {
     let scope = app.scope();
+    let mut open = open_rows(ctx);
+    if DEMO_HOVER.lock_ok().is_some() {
+        open.insert("kept".into());
+    }
+    let mut open_v: Vec<String> = open.iter().cloned().collect();
+    open_v.sort();
+    let asked_set = asked(ctx);
+    let mut asked_v: Vec<String> = asked_set.iter().cloned().collect();
+    asked_v.sort();
+    let key = ListKey {
+        items: fp,
+        scope,
+        open: open_v,
+        asks_all: asks_all(ctx),
+        asked: asked_v,
+        recs: app.ai.recs(),
+        tips: app.ai.tips(),
+        agent,
+        width: area.width(),
+        height: area.height(),
+        ppp: ctx.pixels_per_point(),
+    };
+    if let Some(c) = &app.list_cache {
+        if c.key == key {
+            return c.model.clone();
+        }
+    }
+
+    let mut items: Vec<Item> = app.clean.lock_ok().items.clone();
     // one tool's list: its rows drop the tool's name (the rail says it)
     if !scope.tool.is_empty() {
         for it in items.iter_mut().filter(|i| i.tool == scope.tool) {
@@ -866,18 +978,15 @@ fn result_list(app: &mut App, ui: &mut Ui, area: Rect) {
         Sec::Safe => 1,
         Sec::Kept => 2,
     };
-    let mut open = open_rows(&ctx);
-    if DEMO_HOVER.lock_ok().is_some() {
-        open.insert("kept".into());
-    }
-    let agent = if app.demo { Agent::Claude.name() } else { super::agent::main().name() };
-    let running = app.ai.phase() == aicheck::Phase::Running;
-    let all_tips = app.ai.tips();
+    let all_tips = key.tips.clone();
+    let paths: std::collections::HashMap<String, usize> = items.iter().enumerate().map(|(i, it)| (it.path.display().to_string(), i)).collect();
     let key_of = |i: usize| items[i].path.display().to_string();
     let row_tip = |e: &Entry| -> Option<aicheck::Rec> { if e.name.is_some() { None } else { all_tips.iter().find(|t| t.key == key_of(e.idx[0])).cloned() } };
     // a tip about a listed Safe item sits on its row; the rest go under the list
-    let tips: Vec<aicheck::Rec> = all_tips.iter().filter(|t| !safe.iter().any(|&i| key_of(i) == t.key)).cloned().collect();
+    let safe_keys: std::collections::HashSet<String> = safe.iter().map(|&i| key_of(i)).collect();
+    let tips: Vec<aicheck::Rec> = all_tips.iter().filter(|t| !safe_keys.contains(&t.key)).cloned().collect();
     let answers: Vec<Option<aicheck::Rec>> = es[0].iter().map(|e| row_answer(app, &items, e)).collect();
+    let asked_done = asked_set.iter().filter(|k| paths.get(k.as_str()).is_some_and(|&i| !is_question(&items[i]))).count();
 
     let mut lines: Vec<Line> = Vec::new();
     let push_entries = |lines: &mut Vec<Line>, sec: Sec| {
@@ -889,7 +998,7 @@ fn result_list(app: &mut App, ui: &mut Ui, area: Rect) {
         }
     };
     // one question at a time (SP30); "Show all" lists them
-    let one = !es[0].is_empty() && !asks_all(&ctx);
+    let one = !es[0].is_empty() && !key.asks_all;
     if !es[0].is_empty() {
         lines.extend([Line::Label(Sec::Ask), Line::Gap(sp::M)]);
         if one {
@@ -930,10 +1039,10 @@ fn result_list(app: &mut App, ui: &mut Ui, area: Rect) {
         match l {
             Line::Label(_) => LABEL_H,
             Line::Gap(g) => g,
-            Line::Entry(Sec::Ask, k) => ask_height(&p, &items, &es[0][k], answers[k].as_ref(), agent, w),
-            Line::Entry(Sec::Safe, k) => safe_height(&p, row_tip(&es[1][k]).as_ref(), agent, w),
-            Line::Tip(k) => tip_height(&p, &tips[k], w),
-            Line::Question => question_height(&p, &items, &es[0][0], answers[0].as_ref(), agent, w),
+            Line::Entry(Sec::Ask, k) => ask_height(p, &items, &es[0][k], answers[k].as_ref(), agent, w),
+            Line::Entry(Sec::Safe, k) => safe_height(p, row_tip(&es[1][k]).as_ref(), agent, w),
+            Line::Tip(k) => tip_height(p, &tips[k], w),
+            Line::Question => question_height(p, &items, &es[0][0], answers[0].as_ref(), agent, w),
             Line::Peek(n) => peek_height(n),
             _ => sp::ROW_H,
         }
@@ -943,7 +1052,30 @@ fn result_list(app: &mut App, ui: &mut Ui, area: Rect) {
     let w = if scrolls(area.height(), full.iter().copied(), 0.0) { area.width() - sp::SCROLL_GUTTER } else { area.width() };
     let hs: Vec<f32> = if w == area.width() { full } else { lines.iter().map(|&l| height(l, w)).collect() };
     let total: f32 = hs.iter().sum();
+    let model = std::sync::Arc::new(ListModel { items, asks, safe, kept, es, open, one, kept_open, tips, all_tips, answers, lines, hs, w, total, asked_done });
+    app.list_cache = Some(ListCache { key, model: model.clone() });
+    model
+}
 
+/// One list of what the chosen group found: the questions, what will go
+/// (Safe), what stays (Kept, folded), then AI Check's other tips.
+fn result_list(app: &mut App, ui: &mut Ui, area: Rect, fp: u64) {
+    let ctx = ui.ctx().clone();
+    let p = ui.painter().clone();
+    let agent = if app.demo { Agent::Claude.name() } else { super::agent::main().name() };
+    let running = app.ai.phase() == aicheck::Phase::Running;
+    let m = list_model(app, &ctx, &p, area, agent, fp);
+    let ListModel { items, asks, safe, kept, es, open, one, kept_open, tips, all_tips, answers, lines, hs, w, total, asked_done } = &*m;
+    let (items, asks, safe, kept, open, tips, answers, lines, hs) = (&items[..], asks, safe, kept, open, tips, answers, &lines[..], &hs[..]);
+    let (one, kept_open, w, total, asked_done) = (*one, *kept_open, *w, *total, *asked_done);
+    let scope = app.scope();
+    let sec_i = |s: Sec| match s {
+        Sec::Ask => 0,
+        Sec::Safe => 1,
+        Sec::Kept => 2,
+    };
+    let key_of = |i: usize| items[i].path.display().to_string();
+    let row_tip = |e: &Entry| -> Option<aicheck::Rec> { if e.name.is_some() { None } else { all_tips.iter().find(|t| t.key == key_of(e.idx[0])).cloned() } };
     let mut acts: Vec<Act> = Vec::new();
     let mut child = ui.new_child(UiBuilder::new().max_rect(area).layout(egui::Layout::top_down(egui::Align::Min)));
     child.set_clip_rect(area.intersect(ui.clip_rect()));
@@ -989,8 +1121,7 @@ fn result_list(app: &mut App, ui: &mut Ui, area: Rect) {
             }
             let act = match l {
                 Line::Label(Sec::Ask) if one => {
-                    let done = asked(&ctx).iter().filter(|k| items.iter().any(|it| it.path.display().to_string() == **k && !is_question(it))).count();
-                    let lab = ask_label(&p, rr.left_top(), done + 1, done + es[0].len(), asks.iter().map(|&i| items[i].bytes).sum());
+                    let lab = ask_label(&p, rr.left_top(), asked_done + 1, asked_done + es[0].len(), asks.iter().map(|&i| items[i].bytes).sum());
                     link(ui, Pos2::new(rr.right(), lab.center().y), Align2::RIGHT_CENTER, ts!("cleanup.show_all"), 12.0).clicked().then_some(Act::AllAsks(true))
                 }
                 Line::Label(Sec::Ask) => {
@@ -2516,5 +2647,92 @@ mod tests {
         assert_eq!(super::super::engine::kind_label("Old Sessions"), "Old Sessions");
         assert_eq!(super::super::engine::kind_label("Capture History"), "Capture History");
         assert_eq!(super::super::engine::kind_label("unknown"), "unknown");
+    }
+}
+
+#[cfg(test)]
+mod bench {
+    use super::*;
+
+    /// A big scan: thousands of Claude chats / edit history folders, caches, kept projects.
+    pub(super) fn big_state(n: usize) -> cleanup::State {
+        let mut st = demo_results();
+        let base = st.items[0].clone();
+        for k in 0..n {
+            let (group, path, kind, verdict, tool) = match k % 6 {
+                0 => (Group::AiTools, format!("/Users/me/.claude/file-history/{k:08x}-session"), "Old Sessions", Verdict::Safe, "Claude Code"),
+                1 => (Group::AiTools, format!("/Users/me/.claude/projects/-Users-me-p{k}/s{k}.jsonl"), "Old Sessions", Verdict::Ask, "Claude Code"),
+                2 => (Group::AppCaches, format!("/Users/me/Library/Caches/com.apple.thing{k}"), "Caches", Verdict::Ask, ""),
+                3 => (Group::AppCaches, format!("/Users/me/Library/Caches/org.vendor.app{k}"), "Caches", Verdict::Safe, ""),
+                4 => (Group::Developer, format!("/Users/me/Library/Developer/Xcode/DerivedData/App{k}"), "Build Data", Verdict::Safe, ""),
+                _ => (Group::Projects, format!("/Users/me/Code/p{k}/target"), "Build Data", Verdict::Keep, ""),
+            };
+            st.items.push(Item { group, title: format!("Item number {k}"), path: PathBuf::from(path), bytes: 1_000_000 + (k as u64 * 7919) % 900_000_000, kind, verdict, rule_verdict: verdict, tool, selected: verdict == Verdict::Safe, ..base.clone() });
+        }
+        st
+    }
+
+    /// The list is built once, and again only when what it shows changes.
+    #[test]
+    fn the_list_is_rebuilt_only_on_a_change() {
+        let ctx = egui::Context::default();
+        let mut app = App::new(&crate::core::tool::ToolEnv { ctx: ctx.clone(), demo: true });
+        *app.clean.lock_ok() = big_state(30);
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1180.0, 760.0));
+        let r = Rect::from_min_size(Pos2::new(220.0, 0.0), Vec2::new(960.0, 760.0));
+        let mut pass = |app: &mut App| {
+            let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| page(app, ui, r, &mut Cx::new()));
+            out.textures_delta.clear();
+            app.list_cache.as_ref().map(|c| c.model.clone()).expect("results list built")
+        };
+        let a = pass(&mut app);
+        let b = pass(&mut app);
+        assert!(std::sync::Arc::ptr_eq(&a, &b), "nothing changed: same list");
+        let n_safe = a.safe.len();
+        {
+            let mut g = app.clean.lock_ok();
+            let it = g.items.iter_mut().find(|i| i.verdict == Verdict::Ask).unwrap();
+            it.verdict = Verdict::Safe;
+            it.by = Who::You;
+        }
+        let c = pass(&mut app);
+        assert!(!std::sync::Arc::ptr_eq(&b, &c), "an answer rebuilds it");
+        assert_eq!(c.safe.len(), n_safe + 1);
+        app.clean.lock_ok().items.pop();
+        let d = pass(&mut app);
+        assert_eq!(d.items.len(), c.items.len() - 1, "a removed item leaves the list");
+    }
+
+    /// Per-pass time of the results page with a big scan, scrolling.
+    #[test]
+    #[ignore]
+    fn results_pass_time() {
+        let n: usize = std::env::var("BENCH_N").ok().and_then(|s| s.parse().ok()).unwrap_or(6000);
+        let ctx = egui::Context::default();
+        let mut app = App::new(&crate::core::tool::ToolEnv { ctx: ctx.clone(), demo: true });
+        *app.clean.lock_ok() = big_state(n);
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("cleanup-asks-all"), true));
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1180.0, 760.0));
+        let r = Rect::from_min_size(Pos2::new(220.0, 0.0), Vec2::new(960.0, 760.0));
+        let mut t = 0.0;
+        let mut pass = |app: &mut App, events: Vec<egui::Event>| {
+            t += 1.0 / 60.0;
+            let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), time: Some(t), events, ..Default::default() }, |ui| {
+                let mut cx = Cx::new();
+                page(app, ui, r, &mut cx);
+            });
+            out.textures_delta.clear();
+        };
+        let at = Pos2::new(800.0, 400.0);
+        for _ in 0..5 {
+            pass(&mut app, vec![egui::Event::PointerMoved(at)]);
+        }
+        let k = 120;
+        let t0 = std::time::Instant::now();
+        for _ in 0..k {
+            pass(&mut app, vec![egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: Vec2::new(0.0, -40.0), modifiers: Default::default(), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Trackpad }]);
+        }
+        let per = t0.elapsed().as_secs_f64() * 1000.0 / k as f64;
+        eprintln!("BENCH n={n}: {per:.2} ms per pass");
     }
 }
